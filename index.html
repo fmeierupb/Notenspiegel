@@ -1250,7 +1250,7 @@ function kreuz(ctx, x, y, farbe) {
 
 // Daten für das Diagramm der Endnoten, gezeichnet wie bei den Arbeiten: Note 1 rechts, jede Note gleich breit.
 // werte sind die Endnoten als Zahl (2+ = 1,67). Daraus Balken, Kreuze, Schnitt und Gaußfit, die Grenzen liegen bei 1,5, 2,5 und so weiter
-function endnotenDiagramm(werte, noten, o) {
+function endnotenDiagramm(werte, noten, o, kreuzText = "Endnote einer Person") {
   const n = noten.length, alsX = (w) => n + 1 - w;
   const links = noten.map((_, i) => n - 0.5 - i), rechts = noten.map((_, i) => n + 0.5 - i), mitte = noten.map((_, i) => n - i);
   const noteIndex = (x) => Math.min(n - 1, Math.max(0, Math.round(n + 1 - x + 1e-9) - 1));
@@ -1271,7 +1271,7 @@ function endnotenDiagramm(werte, noten, o) {
     noten, maxPunkte: rechts[0], o, einzug: 0.06,
     r: { links, rechts, mitte, anzahl, mittel, fit, kreuze, noteIndex },
     ticks: links.slice(0, -1).map((x) => ({ x, z1: deG(n + 1 - x), z2: "" })),
-    texte: { kreuz: "Endnote einer Person", mittel: (x) => `Schnitt: ${zweiStellen(n + 1 - x)}, ${name(x)}`, fit: (x) => `Zentrum Gaußfit: ${zweiStellen(n + 1 - x)}, ${name(x)}` },
+    texte: { kreuz: kreuzText, mittel: (x) => `Schnitt: ${zweiStellen(n + 1 - x)}, ${name(x)}`, fit: (x) => `Zentrum Gaußfit: ${zweiStellen(n + 1 - x)}, ${name(x)}` },
   };
 }
 
@@ -1768,6 +1768,55 @@ function zeitraumDokument({ titel, unterzeile, datumText, angaben, grundwerte, k
     } else body += wP(wR("Niemand.", { gr: 9.5 }), { nach: 0 });
   }
   return docxPaket(body, { titel, kurs, beschreibung: "Leistung im Zeitraum", bild });
+}
+
+// Mitarbeit eines Zeitraums: je Person die Zeichen mit ihrem Anteil und die Note, auf Wunsch Seite 2 mit Diagramm und Notenverteilung
+function mitarbeitDokument({ titel, unterzeile, datumText, grundwerte, kopf, zeilen, kurs, farben, notenNamen, verteilung, bild }) {
+  const toenung = (i) => gemischtHex(farben[Math.max(0, Math.min(farben.length - 1, i))], 0.35);
+  let body = wTitel(titel, datumText, unterzeile);
+  body += wP("", { nach: 180 });
+  const kachelB = Math.floor(TEXTBREITE / grundwerte.length);
+  body += wTab(grundwerte.map((_, i) => ({ breite: i === grundwerte.length - 1 ? TEXTBREITE - kachelB * (grundwerte.length - 1) : kachelB })), [{
+    oben: { sz: 12, farbe: W_DUNKEL }, unten: { sz: 4, farbe: W_LINIE },
+    zellen: grundwerte.map(([bez, wert]) => ({ absaetze: [
+      wP(wR(bez, { caps: true, sperren: 16, gr: 7, fett: true, farbe: W_GRAU }), { nach: 30 }),
+      wP(wR(wert, { fett: true, gr: 17, serif: true })),
+    ] })),
+  }], { rand: [100, 110] });
+  body += wP("", { nach: 220 });
+  const letzte = kopf.length - 1;
+  body += wTab(gleichSpalten(namensBreite(zeilen.map((z) => z[0]), 2600), letzte), [
+    { ...W_KOPF, zellen: kopf },
+    ...zeilen.map((z, i) => ({
+      fuellung: i % 2 ? W_HELL : null, gr: 10,
+      zellen: z.map((c, j) => (j === 1 ? { text: c, farbe: W_GRAU } : j === letzte ? { text: c, fett: true } : c)),
+    })),
+  ], { hoehe: 290, rand: [40, 110] });
+  if (verteilung && verteilung.n) {
+    if (bild) {
+      const cx = TEXTBREITE * 635, cy = Math.round(cx * HOEHE / BREITE);
+      body += '<w:p><w:pPr><w:pageBreakBefore/><w:spacing w:before="0" w:after="0"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">' +
+        `<wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="Mitarbeitsnoten"/>` +
+        '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+        '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>' +
+        '<pic:nvPicPr><pic:cNvPr id="0" name="notenspiegel.png"/><pic:cNvPicPr/></pic:nvPicPr>' +
+        '<pic:blipFill><a:blip r:embed="rIdBild"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
+        `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+        "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>";
+    }
+    const v = verteilung;
+    body += wAbschnitt("Notenverteilung der Mitarbeitsnoten", bild ? {} : { umbruch: true, vor: 0 });
+    body += wTab(gleichSpalten(3638, 2), [
+      { ...W_KOPF, zellen: ["Note", "Anzahl", "Anteil"] },
+      ...v.anzahl.map((c, i) => ({
+        fuellung: i % 2 ? W_HELL : null, gr: 9.5,
+        zellen: [{ laeufe: wR(`${i + 1}`, { fett: true, gr: 9.5 }) + wR(`   ${notenNamen[i] || ""}`, { gr: 9.5 }), fuellung: toenung(i) }, { text: String(c), fett: true }, `${de(c / v.n * 100)} %`],
+      })),
+      { gr: 9.5, fett: true, oben: { sz: 8, farbe: W_DUNKEL }, zellen: ["Gesamt", String(v.n), "100,0 %"] },
+    ], { hoehe: 270, rand: [35, 110], zusammen: true });
+    body += wP(wR(notenspiegelZeile(v.anzahl, v.schnitt), { gr: 9, farbe: W_GRAU }), { vor: 80, einzug: 110 });
+  }
+  return docxPaket(body, { titel, kurs, beschreibung: "Mitarbeit im Zeitraum", bild });
 }
 
 // Kommentare eines Zeitraums, immer hochkant und dicht gesetzt: Name, bei mehreren Klassen die Klasse, die gewählten Noten
@@ -4744,16 +4793,35 @@ if (typeof document !== "undefined") {
 
   // ----- Mitarbeit pro Stunde: +, o oder −, sofort gespeichert -----
   let mitarbeitDatum = heuteISO();
+  const MITARBEIT_ANSICHT_KEY = "notenauswertung-mitarbeit";
+  let mitarbeitAnsicht = lesen(MITARBEIT_ANSICHT_KEY) === "statistik" ? "statistik" : "stunde";
   function mitarbeitAufbauen() {
     const p = $("panel-mitarbeit");
     p.innerHTML = "";
     const k = kurs();
+    const statistik = mitarbeitAnsicht === "statistik";
     const datumIn = el("input", { type: "date" });
     datumIn.value = mitarbeitDatum;
     datumIn.addEventListener("change", () => { if (datumIn.value) { mitarbeitDatum = datumIn.value; mitarbeitAufbauen(); } });
-    p.append(el("div", { klasse: "reihe" }, kursFeld(), zeitraumFeld(mitarbeitAufbauen), el("label", { klasse: "feld", stil: "flex:0 1 190px" }, "Datum der Stunde", datumIn)));
+    // Klasse für Statistik und Word-Export, dieselbe Wahl wie in der Übersicht
+    const kursKlassen = klassenVon(k);
+    if (k && !kursKlassen.includes(uebersichtKlasse[k.id])) delete uebersichtKlasse[k.id];
+    let klassenFeld = null;
+    if (statistik && kursKlassen.length > 1) {
+      const w = el("select");
+      w.append(el("option", { value: "", text: "Alle Klassen" }), ...kursKlassen.map((x) => el("option", { value: x, text: x })));
+      w.value = uebersichtKlasse[k.id] || "";
+      w.addEventListener("change", () => { if (w.value) uebersichtKlasse[k.id] = w.value; else delete uebersichtKlasse[k.id]; mitarbeitAufbauen(); });
+      klassenFeld = el("label", { klasse: "feld", stil: "flex:0 1 150px" }, "Klasse", w);
+    }
+    p.append(el("div", { klasse: "reihe" }, kursFeld(), klassenFeld, zeitraumFeld(mitarbeitAufbauen),
+      statistik ? null : el("label", { klasse: "feld", stil: "flex:0 1 190px" }, "Datum der Stunde", datumIn)));
     if (!k || !k.schueler.length) { ohneKurs(p); return; }
     k.mitarbeit = Array.isArray(k.mitarbeit) ? k.mitarbeit : [];
+    const reiterKnopf = (a, t) => el("button", { type: "button", role: "tab", text: t, "aria-selected": String(mitarbeitAnsicht === a),
+      onclick: () => { mitarbeitAnsicht = a; schreiben(MITARBEIT_ANSICHT_KEY, a); mitarbeitAufbauen(); } });
+    p.append(el("div", { klasse: "reiter klein", role: "tablist" }, reiterKnopf("stunde", "Stunde"), reiterKnopf("statistik", "Statistik")));
+    if (statistik) { mitarbeitStatistik(p, k, kursKlassen); return; }
     const Z = aktiverZeitraum(), noten = notenspiegel(einst).noten;
     const stunde = () => k.mitarbeit.find((m) => m.datum === mitarbeitDatum);
     const loeschen = loeschKnopf("Diese Stunde löschen", "Wirklich löschen?", () => {
@@ -4823,6 +4891,98 @@ if (typeof document !== "undefined") {
         el("th", { klasse: "zaehlung", text: "Im Zeitraum + / o / −" }), el("th", { klasse: "zaehlung", text: "Note" }))), tbody)));
     p.append(el("p", { klasse: "hint", stil: "margin:10px 0 0;font-size:13px", text: `Im Zeitraum „${Z.titel || "Ohne Titel"}“ steht die Anzahl der Zeichen und die Mitarbeitsnote daraus. Eine eigene Note aus der Übersicht geht vor.` }));
     p.append(el("div", { klasse: "knoepfe" }, loeschen));
+  }
+
+  // Statistik der Mitarbeit im Zeitraum: Diagramm und Verteilung der Mitarbeitsnoten, je Person die Anteile von +, o und −, mit Word-Export
+  function mitarbeitStatistik(p, k, kursKlassen) {
+    const Z = aktiverZeitraum(), noten = notenspiegel(einst).noten, kl = uebersichtKlasse[k.id] || "";
+    const D = berechnen(k, Z), nach = new Map(D.zeilen.map((z) => [z.s.id, z]));
+    const zeilen = personenReihenfolge(k).filter((s) => !kl || (s.klasse || "") === kl).map((s) => nach.get(s.id)).filter(Boolean);
+    const mitNote = zeilen.filter((z) => z.werte.mitarbeit != null);
+    const anzahl = noten.map(() => 0);
+    mitNote.forEach((z) => { anzahl[noteLesen(z.mitarbeit).note]++; });
+    const schnitt = mittelwert(mitNote.map((z) => z.werte.mitarbeit));
+    const mitFehlt = zeilen.some((z) => z.fehlt);
+    const anteil = (z, m) => { const n = z.zaehl["+"] + z.zaehl.o + z.zaehl["−"]; return n ? `${Math.round(z.zaehl[m] / n * 100)} % (${z.zaehl[m]})` : "–"; };
+    const kacheln = [["Stunden im Zeitraum", String(D.stunden.length)], ["Mit Mitarbeitsnote", `${mitNote.length} von ${zeilen.length}`], ["Schnitt", schnitt != null ? komma2(schnitt) : "–"]];
+    const klasseTeil = kl ? "Klasse_" + dateiTeil(kl) : "";
+    const diagramm = () => endnotenDiagramm(mitNote.map((z) => z.werte.mitarbeit), noten,
+      { ...einst.diagramm, xTitel: einst.diagramm.xTitel ? "Mitarbeitsnoten [Grenzen im Schnitt]" : "" }, "Mitarbeitsnote einer Person");
+    const tab = (kopf, z) => el("div", { klasse: "tabelle-rahmen", stil: "padding:2px 12px" },
+      el("table", { klasse: "stat" }, el("thead", {}, el("tr", {}, kopf.map((x) => el("th", { text: x })))), el("tbody", {}, z)));
+    const abschnitt = (t) => p.append(el("div", { klasse: "abschnitt-titel", text: t }));
+
+    const box = el("div", { klasse: "kacheln", stil: "margin-top:14px" });
+    kacheln.forEach(([b, w]) => box.append(el("div", { klasse: "kachel" }, el("div", { klasse: "bez", text: b }), el("div", { klasse: "wert", text: w }))));
+    p.append(box);
+    if (mitNote.length) {
+      const daten = diagramm();
+      const rahmen = el("div", { klasse: "diagramm-box" }), cv = el("canvas", { role: "img", "aria-label": "Diagramm der Mitarbeitsnoten" });
+      rahmen.append(cv);
+      let breiteVorher = 0;
+      const malen = () => {
+        const w = rahmen.clientWidth - 24;
+        if (w <= 0 || w === breiteVorher) return;
+        breiteVorher = w;
+        const dpr = window.devicePixelRatio || 1, h = w * HOEHE / BREITE;
+        cv.style.width = w + "px"; cv.style.height = h + "px";
+        cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+        zeichne(cv.getContext("2d"), cv.width, daten);
+      };
+      new ResizeObserver(() => requestAnimationFrame(malen)).observe(rahmen);
+      p.append(rahmen, el("div", { klasse: "knoepfe" }, el("button", { type: "button", klasse: "zweit rechts", text: "Bild speichern",
+        onclick: async () => herunterladen(await diagrammPng(daten, 2000), ["Mitarbeit", dateiTeil(Z.titel), dateiTeil(k.name), klasseTeil, stempel()].filter(Boolean).join("_") + ".png") })));
+      requestAnimationFrame(malen);
+
+      abschnitt("Notenverteilung der Mitarbeitsnoten");
+      const max = Math.max(1, ...anzahl);
+      const vz = anzahl.map((c, i) => el("tr", {},
+        el("td", {}, noteChip(i, "", noten), el("span", { klasse: "notenwort", text: noten[i].name })),
+        el("td", { klasse: "stark", text: String(c) }), el("td", { text: `${de(c / mitNote.length * 100)} %` }),
+        el("td", { klasse: "balken-zelle" }, el("div", { klasse: "balken" }, el("span", { stil: `width:${c / max * 100}%;background:${noten[i].farbe}` })))));
+      vz.push(el("tr", { klasse: "summe" }, el("td", { text: "Gesamt" }), el("td", { text: String(mitNote.length) }), el("td", { text: "100,0 %" }), el("td")));
+      p.append(tab(["Note", "Anzahl", "Anteil", ""], vz));
+    } else p.append(el("p", { klasse: "hint", text: "Noch keine Mitarbeitsnote im Zeitraum." }));
+
+    abschnitt("Anteile je Person");
+    p.append(tab(["Name", "Klasse", "+", "o", "−", ...(mitFehlt ? ["Fehlt"] : []), "Note"], zeilen.map((z) => {
+      const n = noteLesen(z.mitarbeit), note = el("td");
+      if (n.note != null) note.append(...[noteChip(n.note, n.tendenz, noten), z.mitEigen ? el("span", { klasse: "notenwort", text: "eigene" }) : null].filter(Boolean));
+      else if (z.mitVermerk) note.append(el("span", { klasse: "chip vermerk", text: z.mitVermerk }));
+      return el("tr", {}, el("td", { "data-sid": fotoId(z.s), text: anzeige(z.s.name) }), el("td", { text: z.s.klasse || "" }),
+        el("td", { text: anteil(z, "+") }), el("td", { text: anteil(z, "o") }), el("td", { text: anteil(z, "−") }),
+        mitFehlt ? el("td", { text: z.fehlt ? String(z.fehlt) : "" }) : null, note);
+    })));
+    p.append(el("p", { klasse: "hint", stil: "margin:10px 0 0;font-size:13px", text: "Anteil an allen Zeichen der Person im Zeitraum, in Klammern die Anzahl." }));
+
+    const word = el("button", { type: "button", text: "Word-Export" });
+    const status = el("span", { klasse: "status", stil: "margin:0" });
+    word.addEventListener("click", async () => {
+      status.textContent = "";
+      status.classList.remove("fehler");
+      try {
+        const klassen = kl ? [kl] : kursKlassen;
+        const schonDrin = !kl && klassen.length && klassen.every((x) => (k.name || "").toLowerCase().includes(x.toLowerCase()));
+        const unter = [k.name, !schonDrin && klassen.length ? klassen.join(", ") : "", Z.von || Z.bis ? `${datumDE(Z.von)} bis ${datumDE(Z.bis)}` : ""].filter(Boolean).join(" · ");
+        const mitStat = einst.word.statistik && mitNote.length;
+        const blob = mitarbeitDokument({
+          titel: `Mitarbeit ${Z.titel || ""}`.trim(), unterzeile: unter, kurs: k.name,
+          datumText: new Date().toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" }),
+          grundwerte: kacheln,
+          kopf: ["Name", "Klasse", "+", "o", "−", ...(mitFehlt ? ["Fehlt"] : []), "Note"],
+          zeilen: zeilen.map((z) => [anzeige(z.s.name), z.s.klasse || "", anteil(z, "+"), anteil(z, "o"), anteil(z, "−"), ...(mitFehlt ? [z.fehlt ? String(z.fehlt) : ""] : []), z.mitarbeit || ""]),
+          farben: einst.noten.map((n) => n.farbe), notenNamen: einst.noten.map((n) => n.name),
+          verteilung: mitStat ? { anzahl, n: mitNote.length, schnitt } : null,
+          bild: mitStat && einst.word.diagramm ? new Uint8Array(await (await diagrammPng(diagramm(), 2400)).arrayBuffer()) : null,
+        });
+        const ok = await herunterladen(blob, ["Mitarbeit", dateiTeil(Z.titel), dateiTeil(k.name), klasseTeil, stempel()].filter(Boolean).join("_") + ".docx");
+        status.textContent = ok ? "Word-Datei erstellt." : "";
+      } catch (err) {
+        status.textContent = "Der Word-Export hat nicht geklappt: " + err.message;
+        status.classList.add("fehler");
+      }
+    });
+    p.append(el("div", { klasse: "knoepfe" }, word, status));
   }
 
   // ----- Tests und Mappe: Noten zum Antippen, je Test oder Mappenkontrolle mit Datum -----
