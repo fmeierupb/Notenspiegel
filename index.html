@@ -5908,7 +5908,7 @@ if (typeof document !== "undefined") {
     const box = $("heim-hinweis");
     box.hidden = false;
     box.append(
-      el("p", { text: "Im Safari-Tab kann Safari die Kurse löschen, wenn das Tool eine Weile nicht benutzt wird. Als App auf dem Home-Bildschirm passiert das nicht: Teilen, dann „Zum Home-Bildschirm“. Die App sieht die Kurse aus diesem Tab nicht. Übertragen geht mit einer Backup-Datei: hier erstellen, in der App laden. Die Fotos sind nicht darin, die lädst du in der App neu." }),
+      el("p", { text: "Im Safari-Tab kann Safari die Kurse löschen, wenn das Tool eine Weile nicht benutzt wird. Als App auf dem Home-Bildschirm passiert das nicht: Teilen, dann „Zum Home-Bildschirm“. Die App sieht die Kurse aus diesem Tab nicht. Übertragen geht mit einer Backup-Datei: hier erstellen, in der App laden." }),
       el("button", { type: "button", klasse: "leise", text: "Ausblenden", onclick: () => { box.hidden = true; } }));
   }
   if (istIOS && navigator.storage && navigator.storage.persist) navigator.storage.persisted().then((ja) => ja || navigator.storage.persist()).catch(() => {});
