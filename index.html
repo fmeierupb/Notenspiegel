@@ -4053,9 +4053,8 @@ if (typeof document !== "undefined") {
     if (pw == null) return;
     $("kurs-status").textContent = "Verschlüssele …";
     try {
-      const ids = new Set(kurse.flatMap((k) => k.schueler.map((x) => x.id)));
-      const daten = { programm: "Notenauswertung", version: 3, gesichert: new Date().toISOString(), kurse, zeitraeume: zr, einstellungen: einst,
-        fotos: Object.fromEntries([...fotos].filter(([id]) => ids.has(id))) };
+      // Fotos kommen nicht in die Backup-Datei, sie lassen sich jederzeit neu aus WebUntis holen
+      const daten = { programm: "Notenauswertung", version: 3, gesichert: new Date().toISOString(), kurse, zeitraeume: zr, einstellungen: einst };
       const inhalt = await verschluesseln(JSON.stringify(daten), pw);
       const ok = await herunterladen(new Blob([JSON.stringify(inhalt)], { type: "application/json" }),
         `Notenauswertung_Backup_${new Date().toISOString().slice(0, 10)}.json`);
@@ -5909,7 +5908,7 @@ if (typeof document !== "undefined") {
     const box = $("heim-hinweis");
     box.hidden = false;
     box.append(
-      el("p", { text: "Im Safari-Tab kann Safari die Kurse löschen, wenn das Tool eine Weile nicht benutzt wird. Als App auf dem Home-Bildschirm passiert das nicht: Teilen, dann „Zum Home-Bildschirm“. Die App sieht die Kurse aus diesem Tab nicht. Übertragen geht mit einer Backup-Datei: hier erstellen, in der App laden." }),
+      el("p", { text: "Im Safari-Tab kann Safari die Kurse löschen, wenn das Tool eine Weile nicht benutzt wird. Als App auf dem Home-Bildschirm passiert das nicht: Teilen, dann „Zum Home-Bildschirm“. Die App sieht die Kurse aus diesem Tab nicht. Übertragen geht mit einer Backup-Datei: hier erstellen, in der App laden. Die Fotos sind nicht darin, die lädst du in der App neu." }),
       el("button", { type: "button", klasse: "leise", text: "Ausblenden", onclick: () => { box.hidden = true; } }));
   }
   if (istIOS && navigator.storage && navigator.storage.persist) navigator.storage.persisted().then((ja) => ja || navigator.storage.persist()).catch(() => {});
