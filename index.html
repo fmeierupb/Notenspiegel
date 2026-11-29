@@ -418,7 +418,7 @@
     </div>
     <div id="backup-hinweis" class="hinweisbox" style="margin-top:16px" hidden></div>
     <div class="fassung">
-      <span>Fassung 29.11.2026 14:25</span>
+      <span>Fassung 29.11.2026 14:30</span>
       <button id="aktualisieren" class="zweit" type="button">Neueste Fassung laden</button>
       <span id="fassung-status"></span>
     </div>
@@ -4907,7 +4907,7 @@ if (typeof document !== "undefined") {
     const kacheln = [["Stunden im Zeitraum", String(D.stunden.length)], ["Mit Mitarbeitsnote", `${mitNote.length} von ${zeilen.length}`], ["Schnitt", schnitt != null ? komma2(schnitt) : "–"]];
     const klasseTeil = kl ? "Klasse_" + dateiTeil(kl) : "";
     const diagramm = () => endnotenDiagramm(mitNote.map((z) => z.werte.mitarbeit), noten,
-      { ...einst.diagramm, xTitel: einst.diagramm.xTitel ? "Mitarbeitsnoten [Grenzen im Schnitt]" : "" }, "Mitarbeitsnote einer Person");
+      { ...einst.diagramm, xTitel: einst.diagramm.xTitel ? "Notenstufen [Grenzen im Schnitt]" : "" }, "Mitarbeitsnote einer Person");
     const tab = (kopf, z) => el("div", { klasse: "tabelle-rahmen", stil: "padding:2px 12px" },
       el("table", { klasse: "stat" }, el("thead", {}, el("tr", {}, kopf.map((x) => el("th", { text: x })))), el("tbody", {}, z)));
     const abschnitt = (t) => p.append(el("div", { klasse: "abschnitt-titel", text: t }));
@@ -5190,7 +5190,7 @@ if (typeof document !== "undefined") {
   }
   // Diagramm der Endnoten mit den Einstellungen der Arbeiten, nur mit passender Achsenbeschriftung
   const endnotenDaten = (D) => endnotenDiagramm(D.zeilen.map((z) => notenWert(z.endnote)).filter((w) => w != null), notenspiegel(einst).noten,
-    { ...einst.diagramm, xTitel: einst.diagramm.xTitel ? "Endnoten [Grenzen im Schnitt]" : "" });
+    { ...einst.diagramm, xTitel: einst.diagramm.xTitel ? "Notenstufen [Grenzen im Schnitt]" : "" });
   function diagrammPng(daten, breite) {
     const c = document.createElement("canvas");
     c.width = breite; c.height = Math.round(breite * HOEHE / BREITE);
@@ -6034,7 +6034,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "29.11.2026 14:25";
+  const STAND = "29.11.2026 14:30";
   $("aktualisieren").addEventListener("click", async () => {
     if (!navigator.onLine) { $("fassung-status").textContent = "Kein Netz. Es bleibt bei dieser Fassung."; return; }
     $("fassung-status").textContent = "Lade …";
