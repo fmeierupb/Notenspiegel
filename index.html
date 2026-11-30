@@ -418,7 +418,7 @@
     </div>
     <div id="backup-hinweis" class="hinweisbox" style="margin-top:16px" hidden></div>
     <div class="fassung">
-      <span>Fassung 29.11.2026 14:36</span>
+      <span>Fassung 30.11.2026 17:51</span>
       <button id="aktualisieren" class="zweit" type="button">Neueste Fassung laden</button>
       <span id="fassung-status"></span>
     </div>
@@ -5202,6 +5202,8 @@ if (typeof document !== "undefined") {
   let uebersichtAnsicht = ["statistik", "kommentare"].includes(lesen("notenauswertung-uebersicht")) ? lesen("notenauswertung-uebersicht") : "noten";
   // ----- Schülerkarte: wie sich eine Person über die Zeit entwickelt, über alle Zeiträume -----
   let karteId = null;
+  // Auswahl für die Karte: abgewählte Zeiträume und Bereiche, Neues ist damit von selbst gewählt
+  const karteZeitraumAus = new Set(), karteBereichAus = new Set();
   function karteAufbauen() {
     const p = $("panel-karte");
     p.innerHTML = "";
@@ -5216,9 +5218,46 @@ if (typeof document !== "undefined") {
     reihe.forEach((s) => wahl.append(el("option", { value: s.id, text: anzeige(s.name) + (s.klasse ? ` · ${s.klasse}` : "") })));
     if (!reihe.some((s) => s.id === karteId)) karteId = reihe[0].id;
     wahl.value = karteId;
+    // Welche Zeiträume die Karte zeigt und was in die Kurve eingeht
+    const alleZ = [...zeitraeume()].sort((a, b) => (a.von || "").localeCompare(b.von || ""));
+    const da = { arbeiten: (k.arbeiten || []).length, tests: (k.tests || []).length, mitarbeit: (k.mitarbeit || []).length, mappe: (k.mappe || []).length };
+    const bereiche = BEREICHE.filter((b) => da[b.id]);
+    const mitBer = (k.berichtigung || []).length > 0;
+    const auswahl = () => {
+      if (!alleZ.some((Z) => !karteZeitraumAus.has(Z.id))) karteZeitraumAus.clear();
+      if (bereiche.length && !bereiche.some((b) => !karteBereichAus.has(b.id))) BEREICHE.forEach((b) => karteBereichAus.delete(b.id));
+      const zr = new Set(alleZ.filter((Z) => !karteZeitraumAus.has(Z.id)).map((Z) => Z.id));
+      const ber = mitBer && !karteBereichAus.has("berichtigung");
+      const gew = new Set(BEREICHE.filter((b) => !karteBereichAus.has(b.id)).map((b) => b.id));
+      return { zr, gew, ber, alleZr: zr.size === alleZ.length, voll: bereiche.every((b) => gew.has(b.id)) && (!mitBer || ber),
+        namen: [...bereiche.filter((b) => gew.has(b.id)).map((b) => b.name), ...(ber ? ["Berichtigung"] : [])] };
+    };
+    const filter = el("div");
+    const schalter = (text, an, umschalten) => {
+      const b = el("button", { type: "button", text, "aria-pressed": String(an) });
+      b.classList.toggle("an", an);
+      b.addEventListener("click", () => { umschalten(); filterAufbauen(); zeigen(); });
+      return b;
+    };
+    const filterAufbauen = () => {
+      filter.innerHTML = "";
+      const f = auswahl();
+      if (alleZ.length > 1) filter.append(el("div", { klasse: "stunden" }, el("span", { text: "Zeiträume:" }),
+        ...alleZ.map((Z) => schalter(Z.titel || "Ohne Titel", f.zr.has(Z.id), () => {
+          if (!f.zr.has(Z.id)) karteZeitraumAus.delete(Z.id);
+          else if (f.zr.size > 1) karteZeitraumAus.add(Z.id);
+        }))));
+      if (bereiche.length + (mitBer ? 1 : 0) > 1) filter.append(el("div", { klasse: "stunden" }, el("span", { text: "In der Kurve:" }),
+        ...bereiche.map((b) => schalter(b.name, f.gew.has(b.id), () => {
+          if (!f.gew.has(b.id)) karteBereichAus.delete(b.id);
+          else if (bereiche.filter((x) => f.gew.has(x.id)).length > 1) karteBereichAus.add(b.id);
+        })),
+        ...(mitBer ? [schalter("Berichtigung", f.ber, () => { if (f.ber) karteBereichAus.add("berichtigung"); else karteBereichAus.delete("berichtigung"); })] : [])));
+    };
     const inhalt = el("div");
-    p.append(inhalt);
-    const zeigen = () => karteZeigen(inhalt, k, reihe.find((s) => s.id === karteId));
+    p.append(filter, inhalt);
+    const zeigen = () => karteZeigen(inhalt, k, reihe.find((s) => s.id === karteId), auswahl());
+    filterAufbauen();
     const gehe = (d) => {
       const i = reihe.findIndex((s) => s.id === karteId);
       karteId = reihe[(i + d + reihe.length) % reihe.length].id;
@@ -5232,7 +5271,9 @@ if (typeof document !== "undefined") {
   }
 
   // Alle Noten einer Person mit Kursschnitt, ihre Mitarbeit Stunde für Stunde und je Zeitraum die Endnote samt Zwischenständen
-  function karteVerlauf(k, s) {
+  function karteVerlauf(k, s, f) {
+    const zeitraumListe = [...zeitraeume()].sort((a, b) => (a.von || "").localeCompare(b.von || "")).filter((Z) => f.zr.has(Z.id));
+    const drin = (d) => zeitraumListe.some((Z) => (!Z.von || d >= Z.von) && (!Z.bis || d <= Z.bis));
     const istZahl = (t) => /^\d+([.,]\d+)?$/.test(t);
     const eintrag = (a) => a.punkte.find((x) => x && x.id && x.id === s.id) ||
       a.punkte.find((x) => x && namensSchluessel(x.name) === namensSchluessel(s.name) && (x.klasse || "") === (s.klasse || ""));
@@ -5253,24 +5294,39 @@ if (typeof document !== "undefined") {
       if (n.note == null) return;
       ereignisse.push({ art: "mappe", datum: t.datum, titel: t.titel || "Mappe", note: n.text, wert: notenWert(n.text), punkte: "", max: null, vermerk: "", schnitt: schnitt(Object.values(t.noten || {})) });
     });
-    ereignisse.sort((a, b) => a.datum.localeCompare(b.datum));
-    const stunden = (k.mitarbeit || []).filter((m) => m && m.datum && m.werte && ["+", "o", "−", "f"].includes(m.werte[s.id]))
+    const ereignisseIn = ereignisse.filter((e) => drin(e.datum)).sort((a, b) => a.datum.localeCompare(b.datum));
+    const stunden = (k.mitarbeit || []).filter((m) => m && m.datum && drin(m.datum) && m.werte && ["+", "o", "−", "f"].includes(m.werte[s.id]))
       .map((m) => ({ datum: m.datum, z: m.werte[s.id] })).sort((a, b) => a.datum.localeCompare(b.datum));
     const kursTage = [...(k.arbeiten || []), ...(k.tests || []), ...(k.mappe || []), ...(k.mitarbeit || [])]
-      .map((a) => a && a.datum).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d || ""));
-    // Zwischenstand: die Endnote, wie sie an jedem Tag mit neuer Note oder Mitarbeit stand, aus den Vorschlägen gerechnet
+      .map((a) => a && a.datum).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d || "") && drin(d));
+    // Zwischenstand: die Note aus den gewählten Bereichen, wie sie an jedem Tag mit neuer Note oder Mitarbeit stand, aus den Vorschlägen gerechnet.
+    // Sind alle Bereiche gewählt, ist das die Endnote. Sonst zählen nur die gewählten, mit ihren Anteilen aus dem Schlüssel
     const o = rechenOptionen();
-    const perioden = [...zeitraeume()].sort((a, b) => (a.von || "").localeCompare(b.von || "")).map((Z) => {
+    const schluesselFuer = (Z) => {
+      const sl = Z.schluessel || STANDARD_SCHLUESSEL, w = {};
+      BEREICHE.forEach((b) => { w[b.id] = f.gew.has(b.id) && sl[b.id] > 0 ? sl[b.id] : 0; });
+      if (!BEREICHE.some((b) => w[b.id] > 0)) BEREICHE.forEach((b) => { if (f.gew.has(b.id)) w[b.id] = 1; });
+      return w;
+    };
+    const perioden = zeitraumListe.map((Z) => {
       const D = berechnen(k, Z), z = D.zeilen.find((x) => x.s.id === s.id);
       if (!z || !(D.arbeiten.length || D.tests.length || D.mappe.length || D.stunden.length)) return null;
-      const tage = [...new Set([...D.arbeiten, ...D.tests, ...D.mappe, ...D.stunden].map((a) => a.datum).filter(Boolean))].sort();
+      const Zf = f.voll ? Z : { ...Z, schluessel: schluesselFuer(Z), berichtigung: f.ber ? Z.berichtigung : 0 };
+      const listen = { arbeiten: D.arbeiten, tests: D.tests, mappe: D.mappe, mitarbeit: D.stunden };
+      const tage = [...new Set(BEREICHE.filter((b) => f.gew.has(b.id)).flatMap((b) => listen[b.id]).map((a) => a.datum).filter(Boolean))].sort();
       const stand = tage.map((d) => {
-        const zz = zeitraumBerechnen(k, { ...Z, bis: d }, {}, o).zeilen.find((x) => x.s.id === s.id);
+        const zz = zeitraumBerechnen(k, { ...Zf, bis: d }, {}, o).zeilen.find((x) => x.s.id === s.id);
         return { datum: d, wert: zz ? zz.endWert : null };
       }).filter((x) => x.wert != null);
-      return { Z, D, z, stand };
+      // Am Ende der Kurve: bei allen Bereichen die Endnote, sonst die gerundete Note aus den gewählten
+      let ende = z.endnote, endeVermerk = z.endVermerk;
+      if (!f.voll) {
+        const zf = zeitraumBerechnen(k, Zf, { mitarbeit: eigeneVon(k, Z).mitarbeit }, o).zeilen.find((x) => x.s.id === s.id);
+        ende = zf ? zf.endVorschlag : ""; endeVermerk = "";
+      }
+      return { Z, D, z, stand, ende, endeVermerk };
     }).filter(Boolean);
-    return { ereignisse, stunden, kursTage, perioden };
+    return { ereignisse: ereignisseIn, stunden, kursTage, perioden, zeitraumListe, drin, f };
   }
 
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -5295,13 +5351,16 @@ if (typeof document !== "undefined") {
     if (t1 - t0 < 21) { const m = (t0 + t1) / 2; t0 = m - 10.5; t1 = m + 10.5; }
     const luft = (t1 - t0) * 0.03;
     t0 -= luft; t1 += luft;
-    const B = 760, L = 28, R = 48, O = 20, H = 200, SO = O + H + 12, SH = 34, XO = SO + SH + 16;
+    const artBereich = { arbeit: "arbeiten", test: "tests", mappe: "mappe" };
+    const zeichen = v.ereignisse.filter((e) => v.f.gew.has(artBereich[e.art]));
+    const mitLeiste = v.f.gew.has("mitarbeit") && v.stunden.length > 0;
+    const B = 760, L = 28, R = 48, O = 20, H = 200, SO = O + H + 12, SH = mitLeiste ? 34 : 0, XO = SO + SH + 16;
     const xT = (t) => L + (t - t0) / (t1 - t0) * (B - L - R);
     const x = (iso) => xT(tag(iso));
     const y = (w) => O + (Math.min(6, Math.max(2 / 3, w)) - 0.6) / 5.6 * H;
     const g = svgEl("svg", { viewBox: `0 0 ${B} ${XO + 6}`, class: "karte-svg", role: "img", "aria-label": "Verlauf der Noten und der Mitarbeit" });
     // Zeiträume als Bänder im Hintergrund
-    [...zeitraeume()].sort((a, b) => (a.von || "").localeCompare(b.von || "")).forEach((Z, i) => {
+    v.zeitraumListe.forEach((Z, i) => {
       const a = Math.max(t0, Z.von ? tag(Z.von) : t0), b = Math.min(t1, Z.bis ? tag(Z.bis) + 1 : t1);
       if (b <= a) return;
       g.append(svgEl("rect", { x: xT(a), y: O - 16, width: xT(b) - xT(a), height: SO + SH - O + 16, style: i % 2 ? "fill:transparent" : "fill:var(--k-band)" }));
@@ -5330,7 +5389,7 @@ if (typeof document !== "undefined") {
       g.append(svgEl("text", { x: xT(m.t) + 3, y: XO }, m.text));
     });
     // Kursschnitt als grauer Strich je Arbeit, Test und Mappe
-    v.ereignisse.forEach((e) => {
+    zeichen.forEach((e) => {
       if (e.schnitt != null) g.append(svgEl("line", { x1: x(e.datum) - 9, x2: x(e.datum) + 9, y1: y(e.schnitt), y2: y(e.schnitt), style: "stroke:var(--muted);stroke-width:2.5;stroke-linecap:round;opacity:.55" }));
     });
     // Zwischenstand der Endnote je Zeitraum, am Ende die Endnote
@@ -5339,23 +5398,24 @@ if (typeof document !== "undefined") {
       const pkt = P.stand.map((p) => `${x(p.datum).toFixed(1)},${y(p.wert).toFixed(1)}`);
       if (pkt.length > 1) g.append(svgEl("polyline", { points: pkt.join(" "), style: "fill:none;stroke:var(--text);stroke-width:2;opacity:.45;stroke-linejoin:round" }));
       P.stand.forEach((p) => g.append(svgEl("circle", { cx: x(p.datum), cy: y(p.wert), r: 2.2, style: "fill:var(--text);opacity:.45" })));
-      const n = noteLesen(P.z.endnote);
-      if (n.note == null && !P.z.endVermerk) return;
+      const n = noteLesen(P.ende);
+      if (n.note == null && !P.endeVermerk) return;
       const letzte = P.stand[P.stand.length - 1], farbe = n.note != null && noten[n.note] ? noten[n.note].farbe : "#c9ced6";
-      const text = n.note != null ? n.text : P.z.endVermerk, breit = Math.max(32, text.length * 8 + 14);
+      const text = n.note != null ? n.text : P.endeVermerk, breit = Math.max(32, text.length * 8 + 14);
       const cx = Math.min(B - breit / 2 - 2, x(letzte.datum) + 10 + breit / 2), cy = y(letzte.wert);
       g.append(svgEl("rect", { x: cx - breit / 2, y: cy - 10, width: breit, height: 20, rx: 6, style: `fill:${farbe}` }));
       g.append(svgEl("text", { x: cx, y: cy + 4.5, "text-anchor": "middle", style: `fill:${helligkeit(farbe) < 0.5 ? "#fff" : "#1c1c1c"};font-weight:700;font-size:13px` }, text));
     });
     // Noten der Person, bei gleichem Tag und gleicher Note leicht versetzt
     const belegt = new Map();
-    v.ereignisse.forEach((e) => {
+    zeichen.forEach((e) => {
       if (e.wert == null) return;
       const schl = e.datum + "|" + Math.round(e.wert * 3), nr = belegt.get(schl) || 0;
       belegt.set(schl, nr + 1);
       g.append(karteMarke(e.art, x(e.datum) + nr * 9, y(e.wert)));
     });
     // Mitarbeit: + als Strich nach oben, − nach unten, o als Punkt, fehlt als Kreis
+    if (!mitLeiste) return g;
     const mitte = SO + SH / 2;
     g.append(svgEl("line", { x1: L, x2: B - R, y1: mitte, y2: mitte, style: "stroke:var(--linie);stroke-width:1" }));
     v.stunden.forEach((m) => {
@@ -5372,14 +5432,16 @@ if (typeof document !== "undefined") {
   function karteLegende(v) {
     const eintrag = (zeichen, text) => el("span", {}, zeichen, text);
     const mini = (...kinder) => svgEl("svg", { viewBox: "0 0 16 16" }, ...kinder);
-    const da = (art) => v.ereignisse.some((e) => e.art === art && e.wert != null);
+    const artBereich = { arbeit: "arbeiten", test: "tests", mappe: "mappe" };
+    const da = (art) => v.f.gew.has(artBereich[art]) && v.ereignisse.some((e) => e.art === art && e.wert != null);
     const teile = [];
     if (da("arbeit")) teile.push(eintrag(mini(karteMarke("arbeit", 8, 8, 5.5)), "Arbeit"));
     if (da("test")) teile.push(eintrag(mini(karteMarke("test", 8, 8, 5)), "Test"));
     if (da("mappe")) teile.push(eintrag(mini(karteMarke("mappe", 8, 7, 5)), "Mappe"));
-    if (v.ereignisse.some((e) => e.schnitt != null)) teile.push(eintrag(mini(svgEl("line", { x1: 1, x2: 15, y1: 8, y2: 8, style: "stroke:var(--muted);stroke-width:2.5;stroke-linecap:round;opacity:.55" })), "Kursschnitt"));
-    if (v.perioden.some((P) => P.stand.length)) teile.push(eintrag(mini(svgEl("line", { x1: 1, x2: 15, y1: 8, y2: 8, style: "stroke:var(--text);stroke-width:2;opacity:.45" })), "Zwischenstand der Endnote, am Ende die Endnote"));
-    if (v.stunden.length) teile.push(eintrag(mini(
+    if (v.ereignisse.some((e) => e.schnitt != null && v.f.gew.has(artBereich[e.art]))) teile.push(eintrag(mini(svgEl("line", { x1: 1, x2: 15, y1: 8, y2: 8, style: "stroke:var(--muted);stroke-width:2.5;stroke-linecap:round;opacity:.55" })), "Kursschnitt"));
+    if (v.perioden.some((P) => P.stand.length)) teile.push(eintrag(mini(svgEl("line", { x1: 1, x2: 15, y1: 8, y2: 8, style: "stroke:var(--text);stroke-width:2;opacity:.45" })),
+      v.f.voll ? "Zwischenstand der Endnote, am Ende die Endnote" : `Zwischenstand aus ${undListe(v.f.namen)}, am Ende die Note daraus`));
+    if (v.f.gew.has("mitarbeit") && v.stunden.length) teile.push(eintrag(mini(
       svgEl("line", { x1: 3, x2: 3, y1: 8, y2: 2, style: "stroke:var(--k-plus);stroke-width:2.5;stroke-linecap:round" }),
       svgEl("circle", { cx: 8, cy: 8, r: 1.8, style: "fill:var(--muted)" }),
       svgEl("line", { x1: 13, x2: 13, y1: 8, y2: 14, style: "stroke:var(--k-minus);stroke-width:2.5;stroke-linecap:round" })),
@@ -5443,18 +5505,18 @@ if (typeof document !== "undefined") {
       el("table", { klasse: "liste" }, el("thead", {}, el("tr", {}, ["Datum", "Art", "Titel", "Note", "Punkte", "Kursschnitt"].map((t) => el("th", { text: t })))), tb));
   }
 
-  function karteZeigen(inhalt, k, s) {
+  function karteZeigen(inhalt, k, s, f) {
     inhalt.innerHTML = "";
     if (!s) return;
     const noten = notenspiegel(einst).noten;
     inhalt.append(el("div", { klasse: "karte-name" }, el("span", { "data-sid": fotoId(s), text: anzeige(s.name) })),
       el("div", { klasse: "karte-unter", text: [s.klasse, k.name].filter(Boolean).join(" · ") }));
-    const v = karteVerlauf(k, s);
-    if (!v.ereignisse.length && !v.stunden.length) inhalt.append(el("p", { klasse: "leer", text: "Für diese Person gibt es noch keine Noten und keine Mitarbeit." }));
+    const v = karteVerlauf(k, s, f);
+    if (!v.ereignisse.length && !v.stunden.length) inhalt.append(el("p", { klasse: "leer", text: f.alleZr ? "Für diese Person gibt es noch keine Noten und keine Mitarbeit." : "In den gewählten Zeiträumen gibt es für diese Person keine Noten und keine Mitarbeit." }));
     else inhalt.append(el("div", { klasse: "abschnitt-titel", text: "Verlauf" }), karteDiagramm(v, noten), karteLegende(v),
       el("div", { klasse: "abschnitt-titel", text: "Zeiträume" }), karteZeitraeume(v, noten),
       el("div", { klasse: "abschnitt-titel", text: "Alle Noten" }), karteListe(v, noten));
-    const ber = (Array.isArray(k.berichtigung) ? k.berichtigung : []).slice().sort((a, b) => (a.datum || "").localeCompare(b.datum || ""));
+    const ber = (Array.isArray(k.berichtigung) ? k.berichtigung : []).filter((t) => t && (f.alleZr || (t.datum && v.drin(t.datum)))).sort((a, b) => (a.datum || "").localeCompare(b.datum || ""));
     if (ber.length) inhalt.append(el("div", { klasse: "abschnitt-titel", text: "Berichtigungen" }),
       el("div", { klasse: "tabelle-rahmen", stil: "padding:2px 6px" }, el("table", { klasse: "liste" },
         el("thead", {}, el("tr", {}, ["Datum", "Titel", "Stand"].map((t) => el("th", { text: t })))),
@@ -6034,7 +6096,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "29.11.2026 14:36";
+  const STAND = "30.11.2026 17:51";
   $("aktualisieren").addEventListener("click", async () => {
     if (!navigator.onLine) { $("fassung-status").textContent = "Kein Netz. Es bleibt bei dieser Fassung."; return; }
     $("fassung-status").textContent = "Lade …";
