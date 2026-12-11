@@ -418,7 +418,7 @@
     </div>
     <div id="backup-hinweis" class="hinweisbox" style="margin-top:16px" hidden></div>
     <div class="fassung">
-      <span id="fassung-stand">Fassung 11.12.2026 17:44</span>
+      <span id="fassung-stand">Fassung 11.12.2026 19:33</span>
       <button id="aktualisieren" class="zweit" type="button">Neueste Fassung laden</button>
       <span id="fassung-status"></span>
     </div>
@@ -2918,6 +2918,15 @@ if (typeof document !== "undefined") {
     zu.addEventListener("click", () => leiste.remove());
     (document.querySelector("dialog[open]") || document.body).append(leiste);
   }
+  // Die Leiste bietet genau eine fertige Datei an. Jeder Knopf, Reiter und jede Auswahl außerhalb räumt sie weg,
+  // sonst bliebe sie über Kurs- und Arbeitswechsel hinweg stehen und gäbe später die alte Datei heraus
+  const leisteWeg = (e) => {
+    const l = document.getElementById("teilen-leiste");
+    if (!l || l.contains(e.target)) return;
+    if (e.type === "change" || (e.target.closest && e.target.closest("button, [role=tab], a, summary"))) l.remove();
+  };
+  document.addEventListener("click", leisteWeg, true);
+  document.addEventListener("change", leisteWeg, true);
   async function herunterladen(blob, dateiname) {
     // Eine noch offene Teilen-Leiste gehört zu einer älteren Datei
     const alteLeiste = document.getElementById("teilen-leiste");
@@ -3709,6 +3718,7 @@ if (typeof document !== "undefined") {
     try {
       const st = statistik(e, einst.tendenzen);
       const label = leerzeichen(w.ueberschrift) || "Notenliste";
+      const name = dateiname(label, "docx");
       const datumLang = e.datum ? new Date(e.datum + "T12:00:00").toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" }) : "";
       const bild = w.diagramm ? new Uint8Array(await (await bildBlob(2400)).arrayBuffer()) : null;
       const blob = wordDokument({
@@ -3723,7 +3733,7 @@ if (typeof document !== "undefined") {
       });
       const gesichert = arbeitSichern();
       $("hinweis").textContent = gesichert === "aktualisiert" ? worte(e.art).auchErsetzt : worte(e.art).auch;
-      herunterladen(blob, dateiname(label, "docx"));
+      herunterladen(blob, name);
     } catch (err) {
       $("hinweis").textContent = "Der Word-Export hat nicht geklappt: " + err.message;
       $("hinweis").classList.add("fehler");
@@ -6108,7 +6118,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "11.12.2026 17:44";
+  const STAND = "11.12.2026 19:33";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
