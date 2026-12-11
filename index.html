@@ -2942,6 +2942,8 @@ if (typeof document !== "undefined") {
   let aktiverKurs = (lesen(KURSE_KEY + "-aktiv") && kurse.find((k) => k.id === lesen(KURSE_KEY + "-aktiv"))) ? lesen(KURSE_KEY + "-aktiv") : (kurse[0] && kurse[0].id);
   const punkte = new Map(); // Kurs-ID -> Map(Schüler-ID -> Eingabe), gespeichert nur als Arbeit beim Word-Export
   let ungesichert = false;
+  // Gleicht die Auswahl der gespeicherten Arbeiten mit der Eingabe ab, gesetzt von arbeitenLeiste
+  let wahlAbgleichen = null;
   let aktiverBereich = "arbeit";
   let ergebnis = null;
 
@@ -3063,8 +3065,8 @@ if (typeof document !== "undefined") {
     $("arbeit").placeholder = worte().platzhalter;
     entwurfMerken();
   }
-  $("arbeit").addEventListener("input", entwurfMerken);
-  $("datum").addEventListener("change", entwurfMerken);
+  $("arbeit").addEventListener("input", () => { entwurfMerken(); if (wahlAbgleichen) wahlAbgleichen(); });
+  $("datum").addEventListener("change", () => { entwurfMerken(); if (wahlAbgleichen) wahlAbgleichen(); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") entwurfSchreiben(); });
   window.addEventListener("pagehide", entwurfSchreiben);
 
@@ -3643,33 +3645,43 @@ if (typeof document !== "undefined") {
   }
   function arbeitenLeiste(k) {
     const feld = modus === "test" ? "tests" : "arbeiten", liste = listeVon(k);
+    wahlAbgleichen = null;
     if (!liste.length) return null;
     const wahl = el("select");
+    // Steht in der Eingabe nichts Gespeichertes, zeigt die Auswahl das an. So lässt sich auch eine einzige gespeicherte Arbeit auswählen
+    const keine = el("option", { value: "", text: worte().neu });
+    keine.disabled = true;
+    wahl.append(keine);
     liste.forEach((a) => wahl.append(el("option", { value: a.id, text: arbeitTitel(a) })));
-    wahl.value = liste[liste.length - 1].id;
     const gewaehlt = () => liste.find((a) => a.id === wahl.value);
-    let ladeStufe = 0;
-    const laden = el("button", { type: "button", klasse: "zweit", text: "Laden" });
-    laden.addEventListener("click", () => {
+    // Was in der Eingabe steht: dieselbe Zuordnung über Titel und Datum wie beim Speichern
+    const offen = () => { const a = liste.find((x) => x.arbeit === $("arbeit").value.trim() && x.datum === $("datum").value); return a ? a.id : ""; };
+    let stufe = 0, wartet = null;
+    const loeschen = el("button", { type: "button", klasse: "zweit", text: "Löschen" });
+    // Nur bei nicht gespeicherten Eingaben: Rückfrage, bevor die Auswahl sie überschreibt
+    const trotzdem = el("button", { type: "button", klasse: "gefahr", text: "Nicht im Kurs gespeichert. Trotzdem laden?" });
+    trotzdem.hidden = true;
+    const abgleichen = () => { clearTimeout(wartet); trotzdem.hidden = true; wahl.value = offen(); loeschen.disabled = !wahl.value; };
+    abgleichen();
+    wahlAbgleichen = abgleichen;
+    // Auswählen lädt sofort
+    wahl.addEventListener("change", () => {
+      clearTimeout(wartet); trotzdem.hidden = true;
       const a = gewaehlt();
       if (!a) return;
       const etwas = [...punkteVon(k).values(), ...manuellVon(k).values()].some((v) => String(v || "").trim());
-      if (etwas && ungesichert && ladeStufe === 0) {
-        ladeStufe = 1; laden.className = "gefahr"; laden.textContent = "Nicht im Kurs gespeichert. Trotzdem laden?";
-        setTimeout(() => { ladeStufe = 0; laden.className = "zweit"; laden.textContent = "Laden"; }, 4000);
-        return;
-      }
+      if (etwas && ungesichert) { loeschen.disabled = true; trotzdem.hidden = false; wartet = setTimeout(abgleichen, 4000); return; }
       arbeitLaden(k, a);
     });
-    let stufe = 0;
-    const loeschen = el("button", { type: "button", klasse: "zweit", text: "Löschen" });
+    trotzdem.addEventListener("click", () => { clearTimeout(wartet); const a = gewaehlt(); if (a) arbeitLaden(k, a); });
     loeschen.addEventListener("click", () => {
+      if (!wahl.value) return;
       if (stufe === 0) { stufe = 1; loeschen.className = "gefahr"; loeschen.textContent = "Wirklich löschen?"; setTimeout(() => { stufe = 0; loeschen.className = "zweit"; loeschen.textContent = "Löschen"; }, 4000); return; }
       k[feld] = k[feld].filter((a) => a.id !== wahl.value);
       kurseSpeichern();
       eintragAufbauen();
     });
-    return [el("label", { klasse: "feld", stil: "flex:1 1 260px" }, `${worte().gespeichert} (${liste.length})`, wahl), laden, loeschen];
+    return [el("label", { klasse: "feld", stil: "flex:1 1 260px" }, `${worte().gespeichert} (${liste.length})`, wahl), trotzdem, loeschen];
   }
 
   $("eingabe-speichern").addEventListener("click", () => {
@@ -3679,7 +3691,7 @@ if (typeof document !== "undefined") {
     const teile = [x.stand === "aktualisiert" ? w.imErsetzt : w.im];
     if (x.ohneNoten) teile.push("Im Notenspiegel stimmt etwas nicht, deshalb sind nur die Punkte gespeichert.");
     if (x.ungueltig) teile.push(`${x.ungueltig} ${x.ungueltig === 1 ? "ungültige Eingabe ist" : "ungültige Eingaben sind"} so gespeichert, wie ${x.ungueltig === 1 ? "sie dasteht" : "sie dastehen"}.`);
-    teile.push("Weitermachen geht später mit „Laden“.");
+    teile.push(`Weitermachen geht später über „${w.gespeichert}“.`);
     eintragAufbauen();
     $("speicher-status").textContent = teile.join(" ");
   });
@@ -6096,7 +6108,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "30.11.2026 17:51";
+  const STAND = "11.12.2026 17:41";
   $("aktualisieren").addEventListener("click", async () => {
     if (!navigator.onLine) { $("fassung-status").textContent = "Kein Netz. Es bleibt bei dieser Fassung."; return; }
     $("fassung-status").textContent = "Lade …";
