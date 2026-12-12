@@ -418,7 +418,7 @@
     </div>
     <div id="backup-hinweis" class="hinweisbox" style="margin-top:16px" hidden></div>
     <div class="fassung">
-      <span id="fassung-stand">Fassung 12.12.2026 06:45</span>
+      <span id="fassung-stand">Fassung 12.12.2026 06:58</span>
       <button id="aktualisieren" class="zweit" type="button">Neueste Fassung laden</button>
       <span id="fassung-status"></span>
     </div>
@@ -5240,7 +5240,7 @@ if (typeof document !== "undefined") {
     reihe.forEach((s) => wahl.append(el("option", { value: s.id, text: anzeige(s.name) + (s.klasse ? ` · ${s.klasse}` : "") })));
     if (!reihe.some((s) => s.id === karteId)) karteId = reihe[0].id;
     wahl.value = karteId;
-    // Welche Zeiträume die Karte zeigt und was in die Kurve eingeht
+    // Welche Zeiträume die Karte zeigt und was in die Note eingeht: Kurve, Note am Ende, Tabelle der Zeiträume und Liste der Noten
     const alleZ = [...zeitraeume()].sort((a, b) => (a.von || "").localeCompare(b.von || ""));
     const da = { arbeiten: (k.arbeiten || []).length, tests: (k.tests || []).length, mitarbeit: (k.mitarbeit || []).length, mappe: (k.mappe || []).length };
     const bereiche = BEREICHE.filter((b) => da[b.id]);
@@ -5256,8 +5256,8 @@ if (typeof document !== "undefined") {
     };
     const filter = el("div");
     const schalter = (text, an, umschalten) => {
-      const b = el("button", { type: "button", text, "aria-pressed": String(an) });
-      b.classList.toggle("an", an);
+      // Wie die Stunden bei Mitarbeit: abgewählt hell, gewählt blau. Ohne „zweit“ sähen beide Zustände gleich aus
+      const b = el("button", { type: "button", klasse: "zweit" + (an ? " an" : ""), text, "aria-pressed": String(an) });
       b.addEventListener("click", () => { umschalten(); filterAufbauen(); zeigen(); });
       return b;
     };
@@ -5269,7 +5269,7 @@ if (typeof document !== "undefined") {
           if (!f.zr.has(Z.id)) karteZeitraumAus.delete(Z.id);
           else if (f.zr.size > 1) karteZeitraumAus.add(Z.id);
         }))));
-      if (bereiche.length + (mitBer ? 1 : 0) > 1) filter.append(el("div", { klasse: "stunden" }, el("span", { text: "In der Kurve:" }),
+      if (bereiche.length + (mitBer ? 1 : 0) > 1) filter.append(el("div", { klasse: "stunden" }, el("span", { text: "In der Note:" }),
         ...bereiche.map((b) => schalter(b.name, f.gew.has(b.id), () => {
           if (!f.gew.has(b.id)) karteBereichAus.delete(b.id);
           else if (bereiche.filter((x) => f.gew.has(x.id)).length > 1) karteBereichAus.add(b.id);
@@ -5341,12 +5341,14 @@ if (typeof document !== "undefined") {
         return { datum: d, wert: zz ? zz.endWert : null };
       }).filter((x) => x.wert != null);
       // Am Ende der Kurve: bei allen Bereichen die Endnote, sonst die gerundete Note aus den gewählten
-      let ende = z.endnote, endeVermerk = z.endVermerk;
+      let ende = z.endnote, endeVermerk = z.endVermerk, Df = D, zf = z;
       if (!f.voll) {
-        const zf = zeitraumBerechnen(k, Zf, { mitarbeit: eigeneVon(k, Z).mitarbeit }, o).zeilen.find((x) => x.s.id === s.id);
-        ende = zf ? zf.endVorschlag : ""; endeVermerk = "";
+        Df = zeitraumBerechnen(k, Zf, { mitarbeit: eigeneVon(k, Z).mitarbeit }, o);
+        zf = Df.zeilen.find((x) => x.s.id === s.id) || z;
+        ende = zf.endVorschlag; endeVermerk = "";
       }
-      return { Z, D, z, stand, ende, endeVermerk };
+      // Df und zf: dieselbe Rechnung nur mit den gewählten Bereichen, für die Tabelle
+      return { Z, D, z, Df, zf, stand, ende, endeVermerk };
     }).filter(Boolean);
     return { ereignisse: ereignisseIn, stunden, kursTage, perioden, zeitraumListe, drin, f };
   }
@@ -5382,11 +5384,17 @@ if (typeof document !== "undefined") {
     const y = (w) => O + (Math.min(6, Math.max(2 / 3, w)) - 0.6) / 5.6 * H;
     const g = svgEl("svg", { viewBox: `0 0 ${B} ${XO + 6}`, class: "karte-svg", role: "img", "aria-label": "Verlauf der Noten und der Mitarbeit" });
     // Zeiträume als Bänder im Hintergrund
+    // Überlappen sich Zeiträume, weicht der Titel ans rechte Ende seines Bandes aus, statt über einem anderen zu stehen
+    const titelPlatz = [];
+    const frei = (l, r) => !titelPlatz.some(([a, b]) => l < b + 8 && r > a - 8);
     v.zeitraumListe.forEach((Z, i) => {
       const a = Math.max(t0, Z.von ? tag(Z.von) : t0), b = Math.min(t1, Z.bis ? tag(Z.bis) + 1 : t1);
       if (b <= a) return;
       g.append(svgEl("rect", { x: xT(a), y: O - 16, width: xT(b) - xT(a), height: SO + SH - O + 16, style: i % 2 ? "fill:transparent" : "fill:var(--k-band)" }));
-      if (xT(b) - xT(a) > 60) g.append(svgEl("text", { x: xT(a) + 5, y: O - 5 }, Z.titel || "Ohne Titel"));
+      if (xT(b) - xT(a) <= 60) return;
+      const titel = Z.titel || "Ohne Titel", breit = titel.length * 6.2, l = xT(a) + 5, r = xT(b) - 5;
+      if (frei(l, l + breit)) { titelPlatz.push([l, l + breit]); g.append(svgEl("text", { x: l, y: O - 5 }, titel)); }
+      else if (frei(r - breit, r)) { titelPlatz.push([r - breit, r]); g.append(svgEl("text", { x: r, y: O - 5, "text-anchor": "end" }, titel)); }
     });
     // Notenlinien
     for (let n = 1; n <= 6; n++) {
@@ -5477,8 +5485,10 @@ if (typeof document !== "undefined") {
     const zahl = (w) => (w != null ? komma2(w) : "");
     const tb = el("tbody");
     let vorher = null;
+    const voll = v.f.voll, gew = (id) => v.f.gew.has(id);
     v.perioden.forEach((P) => {
-      const { z, D } = P;
+      // Bei einer Auswahl zählen nur die gewählten Bereiche, abgewählte Spalten bleiben leer
+      const D = P.Df, z = P.zf;
       let aenderung = "";
       if (vorher != null && z.endWert != null) {
         const d = vorher - z.endWert;
@@ -5488,10 +5498,10 @@ if (typeof document !== "undefined") {
       const mitZaehl = D.stunden.length ? `${z.zaehl["+"]} / ${z.zaehl.o} / ${z.zaehl["−"]}${z.fehlt ? `, ${z.fehlt} fehlt` : ""}` : "";
       tb.append(el("tr", {},
         el("td", { text: P.Z.titel || "Ohne Titel" }),
-        el("td", { text: zahl(z.werte.arbeiten) }), el("td", { text: zahl(z.werte.tests) }), el("td", { text: zahl(z.werte.mappe) }),
-        el("td", {}, chip(z.mitarbeit), mitZaehl ? el("span", { klasse: "klein", text: mitZaehl }) : null),
-        el("td", {}, chip(z.endnote), z.endWert != null ? el("span", { klasse: "klein", text: komma2(z.endWert) }) : null,
-          z.endEigen && z.endVorschlag && z.endEigen !== z.endVorschlag ? el("span", { klasse: "klein", text: `Vorschlag ${z.endVorschlag}` }) : null),
+        el("td", { text: gew("arbeiten") ? zahl(z.werte.arbeiten) : "" }), el("td", { text: gew("tests") ? zahl(z.werte.tests) : "" }), el("td", { text: gew("mappe") ? zahl(z.werte.mappe) : "" }),
+        gew("mitarbeit") ? el("td", {}, chip(z.mitarbeit), mitZaehl ? el("span", { klasse: "klein", text: mitZaehl }) : null) : el("td"),
+        el("td", {}, chip(voll ? z.endnote : z.endVorschlag), z.endWert != null ? el("span", { klasse: "klein", text: komma2(z.endWert) }) : null,
+          voll && z.endEigen && z.endVorschlag && z.endEigen !== z.endVorschlag ? el("span", { klasse: "klein", text: `Vorschlag ${z.endVorschlag}` }) : null),
         el("td", { text: aenderung })));
       // Rechenweg mit den Anteilen, wie sie für diese Person gelten
       const da = BEREICHE.filter((b) => D.anteile[b.id] > 0 && z.werte[b.id] != null);
@@ -5500,19 +5510,21 @@ if (typeof document !== "undefined") {
         const pz = (x) => `${deG(Math.round(x * 1000) / 10)} %`, rest = 1 - z.berAnteil;
         const weg = da.map((b) => `${pz(D.anteile[b.id] / summe * rest)} ${b.name} ${b.id === "mitarbeit" ? `${z.mitarbeit} (${komma2(z.werte.mitarbeit)})` : komma2(z.werte[b.id])}`)
           .concat(z.berAnteil ? [`${pz(z.berAnteil)} Berichtigung 1 (${z.berAb} abgegeben)`] : []).join(" + ");
-        tb.append(el("tr", { klasse: "rechenweg" }, el("td", { colspan: 7, text: `${weg} = ${komma2(z.endWert)}, gerundet ${z.endVorschlag}${z.endEigen ? `, eingetragen ${z.endEigen}` : ""}` })));
+        tb.append(el("tr", { klasse: "rechenweg" }, el("td", { colspan: 7, text: `${weg} = ${komma2(z.endWert)}, gerundet ${z.endVorschlag}${voll && z.endEigen ? `, eingetragen ${z.endEigen}` : ""}` })));
       }
     });
     if (!v.perioden.length) return el("p", { klasse: "hint", text: "In keinem Zeitraum gibt es Noten für diese Person." });
     return el("div", { klasse: "tabelle-rahmen", stil: "padding:2px 6px" },
-      el("table", { klasse: "liste" }, el("thead", {}, el("tr", {}, ["Zeitraum", "Arbeiten", "Tests", "Mappe", "Mitarbeit", "Endnote", "Änderung"].map((t) => el("th", { text: t })))), tb));
+      el("table", { klasse: "liste" }, el("thead", {}, el("tr", {}, ["Zeitraum", "Arbeiten", "Tests", "Mappe", "Mitarbeit", voll ? "Endnote" : "Note aus Auswahl", "Änderung"].map((t) => el("th", { text: t })))), tb));
   }
 
   // Alle Noten der Reihe nach, mit Punkten und Kursschnitt
   function karteListe(v, noten) {
     const art = { arbeit: "Arbeit", test: "Test", mappe: "Mappe" };
     const tb = el("tbody");
-    v.ereignisse.forEach((e) => {
+    const bereichVon = { arbeit: "arbeiten", test: "tests", mappe: "mappe" };
+    const gezeigt = v.ereignisse.filter((e) => v.f.gew.has(bereichVon[e.art]));
+    gezeigt.forEach((e) => {
       const n = noteLesen(e.note);
       tb.append(el("tr", {},
         el("td", { text: datumKurz(e.datum) }),
@@ -5522,7 +5534,7 @@ if (typeof document !== "undefined") {
         el("td", { text: e.punkte ? (e.max != null ? `${e.punkte} von ${deG(e.max)}` : e.punkte) : "" }),
         el("td", { text: e.schnitt != null ? komma2(e.schnitt) : "" })));
     });
-    if (!v.ereignisse.length) return el("p", { klasse: "hint", text: "Noch keine Arbeit, kein Test und keine Mappe." });
+    if (!gezeigt.length) return el("p", { klasse: "hint", text: v.ereignisse.length ? "In den gewählten Bereichen gibt es keine einzelnen Noten." : "Noch keine Arbeit, kein Test und keine Mappe." });
     return el("div", { klasse: "tabelle-rahmen", stil: "padding:2px 6px" },
       el("table", { klasse: "liste" }, el("thead", {}, el("tr", {}, ["Datum", "Art", "Titel", "Note", "Punkte", "Kursschnitt"].map((t) => el("th", { text: t })))), tb));
   }
@@ -6118,7 +6130,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "12.12.2026 06:45";
+  const STAND = "12.12.2026 06:58";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
