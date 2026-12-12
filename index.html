@@ -418,7 +418,7 @@
     </div>
     <div id="backup-hinweis" class="hinweisbox" style="margin-top:16px" hidden></div>
     <div class="fassung">
-      <span id="fassung-stand">Fassung 12.12.2026 07:03</span>
+      <span id="fassung-stand">Fassung 12.12.2026 07:36</span>
       <button id="aktualisieren" class="zweit" type="button">Neueste Fassung laden</button>
       <span id="fassung-status"></span>
     </div>
@@ -1036,6 +1036,9 @@ function zeitraumBerechnen(k, Z, eigene, o) {
     const mitEigen = mitVermerk || gueltig(eig.mitarbeit[s.id]);
     const mitarbeit = mitEigen || mitVorschlag;
     const werte = { arbeiten: schnittVon(arb), tests: schnittVon(tst), mitarbeit: mitarbeit && !mitVermerk ? notenWert(mitarbeit) : null, mappe: schnittVon(mpp) };
+    // Nur für die Linie der Schülerkarte: der Stand aus den Stunden, verschoben um den Abstand zur eigenen Mitarbeitsnote
+    const vs = o.mitVersatz && o.mitVersatz.id === s.id ? o.mitVersatz : null;
+    if (vs && !mitEigen && werte.mitarbeit != null) werte.mitarbeit = Math.min(6, Math.max(vs.min, werte.mitarbeit + vs.d));
     return { s, nr: i + 1, arb, arbFehlt, tst, tstFehlt, mpp, zaehl, fehlt, mitVorschlag, mitEigen, mitVermerk, mitarbeit, werte };
   });
   const aktiv = {};
@@ -5338,8 +5341,14 @@ if (typeof document !== "undefined") {
       const Zf = f.voll ? Z : { ...Z, schluessel: schluesselFuer(Z), berichtigung: f.ber ? Z.berichtigung : 0 };
       const listen = { arbeiten: D.arbeiten, tests: D.tests, mappe: D.mappe, mitarbeit: D.stunden };
       const tage = [...new Set(BEREICHE.filter((b) => f.gew.has(b.id)).flatMap((b) => listen[b.id]).map((a) => a.datum).filter(Boolean))].sort();
+      // Eine eigene Mitarbeitsnote verschiebt die Linie: an jedem Tag der Stand aus den Stunden plus der Abstand, den die eigene Note
+      // am Ende zum Vorschlag aus den Stunden hat. So endet die Linie bei der eigenen Note. Bei 1 und 6 ist Schluss.
+      // Ohne Vorschlag aus Stunden oder mit Vermerk gilt die eigene Eingabe an jedem Tag
+      const eigenM = eigeneVon(k, Z).mitarbeit[s.id];
+      const mitV = z.mitEigen && !z.mitVermerk && z.mitVorschlag ? { id: s.id, d: notenWert(z.mitEigen) - notenWert(z.mitVorschlag), min: Math.min(1, notenWert(z.mitEigen)) } : null;
+      const oTag = mitV ? { ...o, mitVersatz: mitV } : o, eigTag = !mitV && z.mitEigen ? { mitarbeit: { [s.id]: eigenM } } : {};
       const stand = tage.map((d) => {
-        const zz = zeitraumBerechnen(k, { ...Zf, bis: d }, {}, o).zeilen.find((x) => x.s.id === s.id);
+        const zz = zeitraumBerechnen(k, { ...Zf, bis: d }, eigTag, oTag).zeilen.find((x) => x.s.id === s.id);
         return { datum: d, wert: zz ? zz.endWert : null };
       }).filter((x) => x.wert != null);
       // Am Ende der Kurve: bei allen Bereichen die Endnote, sonst die gerundete Note aus den gewählten
@@ -5519,6 +5528,12 @@ if (typeof document !== "undefined") {
     const tb = el("tbody");
     let vorher = null;
     const voll = v.f.voll, gew = (id) => v.f.gew.has(id);
+    // Eigene Mitarbeitsnote neben einem Vorschlag aus den Stunden: beides nennen, mit dem Abstand
+    const eindruck = (z) => {
+      if (!z.mitEigen || z.mitVermerk || !z.mitVorschlag) return "";
+      const d = notenWert(z.mitEigen) - notenWert(z.mitVorschlag);
+      return `Stunden ${komma2(notenWert(z.mitVorschlag))}, eigener Eindruck ${d < 0 ? "−" : "+"}${komma2(Math.abs(d))}`;
+    };
     v.perioden.forEach((P) => {
       // Bei einer Auswahl zählen nur die gewählten Bereiche, abgewählte Spalten bleiben leer
       const D = P.Df, z = P.zf;
@@ -5541,7 +5556,7 @@ if (typeof document !== "undefined") {
       const summe = da.reduce((a, b) => a + D.anteile[b.id], 0);
       if (da.length && summe) {
         const pz = (x) => `${deG(Math.round(x * 1000) / 10)} %`, rest = 1 - z.berAnteil;
-        const weg = da.map((b) => `${pz(D.anteile[b.id] / summe * rest)} ${b.name} ${b.id === "mitarbeit" ? `${z.mitarbeit} (${komma2(z.werte.mitarbeit)})` : komma2(z.werte[b.id])}`)
+        const weg = da.map((b) => `${pz(D.anteile[b.id] / summe * rest)} ${b.name} ${b.id === "mitarbeit" ? `${z.mitarbeit} (${eindruck(z) || komma2(z.werte.mitarbeit)})` : komma2(z.werte[b.id])}`)
           .concat(z.berAnteil ? [`${pz(z.berAnteil)} Berichtigung 1 (${z.berAb} abgegeben)`] : []).join(" + ");
         tb.append(el("tr", { klasse: "rechenweg" }, el("td", { colspan: 7, text: `${weg} = ${komma2(z.endWert)}, gerundet ${z.endVorschlag}${voll && z.endEigen ? `, eingetragen ${z.endEigen}` : ""}` })));
       }
@@ -6163,7 +6178,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "12.12.2026 07:03";
+  const STAND = "12.12.2026 07:36";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
