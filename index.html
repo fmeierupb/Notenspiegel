@@ -5339,7 +5339,7 @@ if (typeof document !== "undefined") {
     const hat = (liste) => (Array.isArray(liste) ? liste : []).some((a) => a && istTag(a.datum));
     const achsTage = [...(k.arbeiten || []), ...(k.tests || []), ...(k.mappe || []), ...(k.mitarbeit || []), ...(Array.isArray(k.berichtigung) ? k.berichtigung : [])]
       .map((a) => a && a.datum).filter(istTag);
-    const zeilen = { mitarbeit: hat(k.mitarbeit), mappe: hat(k.mappe), berichtigung: hat(k.berichtigung) };
+    const zeilen = { arbeiten: hat(k.arbeiten), mitarbeit: hat(k.mitarbeit), mappe: hat(k.mappe), berichtigung: hat(k.berichtigung) };
     // Zwischenstand: die Note aus den gewählten Bereichen, wie sie an jedem Tag mit neuer Note oder Mitarbeit stand, aus den Vorschlägen gerechnet.
     // Sind alle Bereiche gewählt, ist das die Endnote. Sonst zählen nur die gewählten, mit ihren Anteilen aus dem Schlüssel
     const o = rechenOptionen();
@@ -5385,7 +5385,7 @@ if (typeof document !== "undefined") {
     kinder.forEach((c) => { if (c != null) e.append(c); });
     return e;
   }
-  // Zeichen für Arbeit und Test im Notenfeld, auch in der Legende. Mappe und Berichtigung haben wie die Mitarbeit eine eigene Zeile
+  // Zeichen für den Test im Notenfeld, auch in der Legende. Arbeiten, Mappe und Berichtigung haben wie die Mitarbeit eine eigene Zeile
   function karteMarke(art, x, y, r = 6.5) {
     const stil = `fill:var(--k-${art});stroke:var(--card);stroke-width:1.5`;
     if (art === "test") return svgEl("polygon", { points: `${x},${y - r - 1} ${x + r + 1},${y} ${x},${y + r + 1} ${x - r - 1},${y}`, style: stil });
@@ -5406,14 +5406,15 @@ if (typeof document !== "undefined") {
     if (t1 - t0 < 21) { const m = (t0 + t1) / 2; t0 = m - 10.5; t1 = m + 10.5; }
     const luft = (t1 - t0) * 0.03;
     t0 -= luft; t1 += luft;
-    const artBereich = { arbeit: "arbeiten", test: "tests" };
-    const zeichen = v.ereignisse.filter((e) => artBereich[e.art] && v.f.gew.has(artBereich[e.art]));
+    const zeichen = v.f.gew.has("tests") ? v.ereignisse.filter((e) => e.art === "test") : [];
     const mitLeiste = v.f.gew.has("mitarbeit") && v.stunden.length > 0;
-    // Unter dem Notenfeld je eine beschriftete Zeile für Mitarbeit, Mappe und Berichtigung. Die Zeilen stehen fest, sobald der Kurs so etwas hat.
+    // Unter dem Notenfeld je eine beschriftete Zeile für Arbeiten, Mitarbeit, Mappe und Berichtigung. Die Zeilen stehen fest, sobald der Kurs so etwas hat.
     // Abgewählt bleibt die Zeile leer stehen, damit das Diagramm nicht springt
+    const arbeiten = v.f.gew.has("arbeiten") ? v.ereignisse.filter((e) => e.art === "arbeit" && e.wert != null) : [];
     const mappen = v.f.gew.has("mappe") ? v.ereignisse.filter((e) => e.art === "mappe" && e.wert != null) : [];
     const berichtigungen = v.f.ber ? v.berichtigungen : [];
     const reihen = [];
+    if (v.zeilen.arbeiten || arbeiten.length) reihen.push({ id: "arbeiten", name: "Arbeiten", h: 28 });
     if (v.zeilen.mitarbeit || mitLeiste) reihen.push({ id: "mitarbeit", name: "Mitarbeit", h: 34 });
     if (v.zeilen.mappe || mappen.length) reihen.push({ id: "mappe", name: "Mappe", h: 28 });
     if (v.zeilen.berichtigung || berichtigungen.length) reihen.push({ id: "berichtigung", name: "Berichtigung", h: 28 });
@@ -5463,7 +5464,7 @@ if (typeof document !== "undefined") {
       g.append(svgEl("line", { x1: xT(m.t), x2: xT(m.t), y1: O, y2: SO + SH, style: "stroke:var(--linie);stroke-width:1;stroke-dasharray:3 3" }));
       g.append(svgEl("text", { x: xT(m.t) + 3, y: XO }, m.text));
     });
-    // Kursschnitt als grauer Strich je Arbeit, Test und Mappe
+    // Kursschnitt als grauer Strich je Test
     zeichen.forEach((e) => {
       if (e.schnitt != null) g.append(svgEl("line", { x1: x(e.datum) - 9, x2: x(e.datum) + 9, y1: y(e.schnitt), y2: y(e.schnitt), style: "stroke:var(--muted);stroke-width:2.5;stroke-linecap:round;opacity:.55" }));
     });
@@ -5493,13 +5494,15 @@ if (typeof document !== "undefined") {
       g.append(svgEl("line", { x1: L, x2: B - R, y1: r.mitte, y2: r.mitte, style: "stroke:var(--linie);stroke-width:1" }));
       g.append(svgEl("text", { x: L - 9, y: r.mitte + 4, "text-anchor": "end" }, r.name));
     });
-    // Mappe: die Note selbst in ihrer Farbe
-    if (reihe("mappe")) mappen.forEach((e) => {
+    // Arbeiten und Mappe: die Note selbst in ihrer Farbe
+    const notenZeile = (id, liste) => { if (reihe(id)) liste.forEach((e) => {
       const n = noteLesen(e.note), farbe = noten[n.note] ? noten[n.note].farbe : "#c9ced6", breit = Math.max(24, n.text.length * 7 + 10);
-      const cx = Math.min(B - R - breit / 2, Math.max(L + breit / 2, x(e.datum))), cy = reihe("mappe").mitte;
+      const cx = Math.min(B - R - breit / 2, Math.max(L + breit / 2, x(e.datum))), cy = reihe(id).mitte;
       g.append(svgEl("rect", { x: cx - breit / 2, y: cy - 9, width: breit, height: 18, rx: 5, style: `fill:${farbe}` }));
       g.append(svgEl("text", { x: cx, y: cy + 4, "text-anchor": "middle", style: `fill:${helligkeit(farbe) < 0.5 ? "#fff" : "#1c1c1c"};font-weight:700;font-size:12px` }, n.text));
-    });
+    }); };
+    notenZeile("arbeiten", arbeiten);
+    notenZeile("mappe", mappen);
     // Berichtigung: Haken für abgegeben, leerer Kreis für offen
     if (reihe("berichtigung")) berichtigungen.forEach((t) => g.append(...karteHaken(t.ab, x(t.datum), reihe("berichtigung").mitte)));
     // Mitarbeit: + als Strich nach oben, − nach unten, o als Punkt, fehlt als x
@@ -5521,9 +5524,9 @@ if (typeof document !== "undefined") {
     const artBereich = { arbeit: "arbeiten", test: "tests" };
     const da = (art) => v.f.gew.has(artBereich[art]) && v.ereignisse.some((e) => e.art === art && e.wert != null);
     const teile = [];
-    if (da("arbeit")) teile.push(eintrag(mini(karteMarke("arbeit", 8, 8, 5.5)), "Arbeit"));
+    if (da("arbeit")) teile.push(eintrag(mini(svgEl("rect", { x: 1, y: 3, width: 14, height: 10, rx: 3, style: "fill:var(--muted)" })), "Arbeiten: Note der Arbeit"));
     if (da("test")) teile.push(eintrag(mini(karteMarke("test", 8, 8, 5)), "Test"));
-    if (v.ereignisse.some((e) => e.schnitt != null && artBereich[e.art] && v.f.gew.has(artBereich[e.art]))) teile.push(eintrag(mini(svgEl("line", { x1: 1, x2: 15, y1: 8, y2: 8, style: "stroke:var(--muted);stroke-width:2.5;stroke-linecap:round;opacity:.55" })), "Kursschnitt"));
+    if (v.f.gew.has("tests") && v.ereignisse.some((e) => e.schnitt != null && e.art === "test")) teile.push(eintrag(mini(svgEl("line", { x1: 1, x2: 15, y1: 8, y2: 8, style: "stroke:var(--muted);stroke-width:2.5;stroke-linecap:round;opacity:.55" })), "Kursschnitt"));
     if (v.perioden.some((P) => P.stand.length)) teile.push(eintrag(mini(svgEl("line", { x1: 1, x2: 15, y1: 8, y2: 8, style: "stroke:var(--text);stroke-width:2;opacity:.45" })),
       v.f.voll ? "Zwischenstand der Endnote, am Ende die Endnote" : `Zwischenstand aus ${undListe(v.f.namen)}, am Ende die Note daraus`));
     if (v.f.gew.has("mitarbeit") && v.stunden.length) teile.push(eintrag(mini(
@@ -5593,7 +5596,7 @@ if (typeof document !== "undefined") {
       const n = noteLesen(e.note);
       tb.append(el("tr", {},
         el("td", { text: datumKurz(e.datum) }),
-        el("td", {}, svgEl("svg", { viewBox: "0 0 16 16", width: 14, height: 14, style: "vertical-align:-2px;margin-right:6px" }, e.art === "mappe" ? null : karteMarke(e.art, 8, 8, 5)), art[e.art]),
+        el("td", {}, svgEl("svg", { viewBox: "0 0 16 16", width: 14, height: 14, style: "vertical-align:-2px;margin-right:6px" }, e.art === "test" ? karteMarke(e.art, 8, 8, 5) : null), art[e.art]),
         el("td", { text: e.titel }),
         el("td", {}, n.note != null ? noteChip(n.note, n.tendenz, noten) : el("span", { klasse: "klein", stil: "margin:0", text: e.vermerk || "fehlt" })),
         el("td", { text: e.punkte ? (e.max != null ? `${e.punkte} von ${deG(e.max)}` : e.punkte) : "" }),
@@ -6195,7 +6198,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "16.12.2026 20:36";
+  const STAND = "16.12.2026 20:39";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
