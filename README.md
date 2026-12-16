@@ -1,12 +1,12 @@
 # Notenauswertung
 
-Notenspiegel, Notenliste und Word-Export für Klassenarbeiten, dazu Tests, Mappe und Mitarbeit pro Stunde und eine Übersicht mit Endnote nach eigenem Schlüssel und Statistik für frei wählbare Zeiträume. Läuft komplett im Browser.
+Notenspiegel, Notenliste und Word-Export für Klassenarbeiten, dazu Tests, Abgaben und Mitarbeit pro Stunde und eine Übersicht mit Endnote nach eigenem Schlüssel und Statistik für frei wählbare Zeiträume. Läuft komplett im Browser.
 
 Seite: https://fmeierupb.github.io/Notenspiegel/
 
 ## Daten
 
-Namen, Klassen, Kurse, im Kurs gespeicherte Arbeiten und Tests (Punkte und Noten), Mappe, Mitarbeit, Zeiträume, Noten der Übersicht und die laufenden Eingaben stehen im Browserspeicher des Geräts und werden nirgendwohin übertragen. Eine Arbeit oder ein Test wird mit „Im Kurs speichern“ im Kurs gespeichert, auch unfertig, und lässt sich dort wieder laden oder löschen. Eine Backup-Datei ist eine mit Passwort verschlüsselte Kopie aller Kurse (AES-256-GCM, Schlüssel per PBKDF2-SHA256), die man selbst erstellt und ablegt. Auf Wunsch öffnet sich das Tool nur nach Fingerabdruck, Face ID oder Gerätecode, über einen Passkey für diese Seite. Die Seite verbietet sich per Content Security Policy jede ausgehende Verbindung (`connect-src 'none'`). Der Service Worker lädt nur die Programmdateien dieser Seite für den Offline-Betrieb.
+Namen, Klassen, Kurse, im Kurs gespeicherte Arbeiten und Tests (Punkte und Noten), Abgaben, Mitarbeit, Zeiträume, Noten der Übersicht und die laufenden Eingaben stehen im Browserspeicher des Geräts und werden nirgendwohin übertragen. Eine Arbeit oder ein Test wird mit „Im Kurs speichern“ im Kurs gespeichert, auch unfertig, und lässt sich dort wieder laden oder löschen. Eine Backup-Datei ist eine mit Passwort verschlüsselte Kopie aller Kurse (AES-256-GCM, Schlüssel per PBKDF2-SHA256), die man selbst erstellt und ablegt. Auf Wunsch öffnet sich das Tool nur nach Fingerabdruck, Face ID oder Gerätecode, über einen Passkey für diese Seite. Die Seite verbietet sich per Content Security Policy jede ausgehende Verbindung (`connect-src 'none'`). Der Service Worker lädt nur die Programmdateien dieser Seite für den Offline-Betrieb.
 
 ## Enthaltener Fremdcode
 

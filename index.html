@@ -386,7 +386,7 @@
       <button id="bereich-arbeit" role="tab" aria-selected="true" type="button">Arbeiten</button>
       <button id="bereich-tests" role="tab" aria-selected="false" type="button">Tests</button>
       <button id="bereich-mitarbeit" role="tab" aria-selected="false" type="button">Mitarbeit</button>
-      <button id="bereich-mappe" role="tab" aria-selected="false" type="button">Mappe</button>
+      <button id="bereich-mappe" role="tab" aria-selected="false" type="button">Abgabe</button>
       <button id="bereich-berichtigung" role="tab" aria-selected="false" type="button">Berichtigung</button>
       <button id="bereich-leistung" role="tab" aria-selected="false" type="button">Übersicht</button>
       <button id="bereich-karte" role="tab" aria-selected="false" type="button">Schülerkarte</button>
@@ -970,7 +970,8 @@ const BEREICHE = [
   { id: "arbeiten", name: "Arbeiten" },
   { id: "tests", name: "Tests" },
   { id: "mitarbeit", name: "Mitarbeit" },
-  { id: "mappe", name: "Mappe" },
+  // Heißt im Tool „Abgabe“: Mappen, Checklisten und alles andere, was eingesammelt und kontrolliert wird. In den Daten bleibt es bei mappe
+  { id: "mappe", name: "Abgabe" },
 ];
 const STANDARD_SCHLUESSEL = { arbeiten: 50, tests: 20, mitarbeit: 20, mappe: 10 };
 // Jede abgegebene Berichtigung zählt mit diesem Anteil als 1, die übrigen Anteile werden dafür kleiner. Wer nicht abgibt, verliert nichts
@@ -1076,7 +1077,7 @@ function zeitraumStatistik(D) {
   const eintraege = {
     arbeiten: (n) => `${n} ${n === 1 ? "Arbeit" : "Arbeiten"}`,
     tests: (n) => `${n} ${n === 1 ? "Test" : "Tests"}`,
-    mappe: (n) => `${n} ${n === 1 ? "Mappenkontrolle" : "Mappenkontrollen"}`,
+    mappe: (n) => `${n} ${n === 1 ? "Abgabe" : "Abgaben"}`,
     mitarbeit: (n) => (n ? `${n} ${n === 1 ? "Stunde" : "Stunden"}` : "eigene Noten"),
   };
   const zahlen = { arbeiten: mitNoten(D.arbeiten, "arb"), tests: mitNoten(D.tests, "tst"), mappe: mitNoten(D.mappe, "mpp"), mitarbeit: D.stunden.length };
@@ -1105,7 +1106,7 @@ function zeitraumStatistik(D) {
     const f = [];
     D.arbeiten.forEach((a, i) => { if (z.arbFehlt[i]) f.push(a.arbeit || "Arbeit"); });
     D.tests.forEach((t, i) => { if (z.tstFehlt[i]) f.push(t.arbeit || "Test"); });
-    D.mappe.forEach((t, i) => { if (!z.mpp[i] && D.zeilen.some((x) => x.mpp[i])) f.push(t.titel || "Mappe"); });
+    D.mappe.forEach((t, i) => { if (!z.mpp[i] && D.zeilen.some((x) => x.mpp[i])) f.push(t.titel || "Abgabe"); });
     return f.length ? { z, fehlt: f } : null;
   }).filter(Boolean).sort(nachName);
   return { n: mit.length, gesamt: D.zeilen.filter((z) => !z.endVermerk).length, anzahl, schnitt, bereiche, klassen, schwach, abstand, selten, fehlend };
@@ -3795,7 +3796,7 @@ if (typeof document !== "undefined") {
       };
     };
     k.tests = [testMitPunkten("1. Test", 21, 1), testMitPunkten("2. Test", 7, 4)];
-    k.mappe = [{ id: neueId(), titel: "1. Mappenkontrolle", datum: vorTagen(10), noten: notenAus(2) }];
+    k.mappe = [{ id: neueId(), titel: "1. Abgabe", datum: vorTagen(10), noten: notenAus(2) }];
     k.mitarbeit = [2, 5, 9, 12, 16, 19].map((tage, j) => {
       const d = new Date(Date.now() - tage * 864e5);
       const werte = {};
@@ -4795,7 +4796,7 @@ if (typeof document !== "undefined") {
         let tag = heuteISO();
         if (Z.bis && tag > Z.bis) tag = Z.bis;
         if (Z.von && tag < Z.von) tag = Z.von;
-        [["tests", "Test"], ["mappe", "Mappe"]].forEach(([art, titel]) => {
+        [["tests", "Test"], ["mappe", "Abgabe"]].forEach(([art, titel]) => {
           const noten = L[art] && typeof L[art] === "object" ? Object.fromEntries(Object.entries(L[art]).filter(([, v]) => noteLesen(v).note != null).map(([id, v]) => [id, noteLesen(v).text])) : {};
           if (!Object.keys(noten).length) return;
           if (!Array.isArray(k[art])) k[art] = [];
@@ -5012,7 +5013,7 @@ if (typeof document !== "undefined") {
 
   // ----- Tests und Mappe: Noten zum Antippen, je Test oder Mappenkontrolle mit Datum -----
   const LISTEN = {
-    mappe: { mehrzahl: "Mappenkontrollen", neu: "Neue Mappenkontrolle", keine: "Noch keine Mappenkontrolle in diesem Kurs.", titel: (n) => `${n}. Mappenkontrolle`, loeschen: "Mappenkontrolle löschen" },
+    mappe: { mehrzahl: "Abgaben", neu: "Neue Abgabe", keine: "Noch keine Abgabe in diesem Kurs.", titel: (n) => `${n}. Abgabe`, loeschen: "Abgabe löschen" },
   };
   const listenAuswahl = { tests: {}, mappe: {} };
   // Note antippen, dann bei Bedarf + oder −. Die gewählte Note trägt ihre Farbe aus dem Notenspiegel
@@ -5207,7 +5208,7 @@ if (typeof document !== "undefined") {
       { titel: "Klasse", wert: (z) => z.s.klasse || "" },
       ...(D.aktiv.arbeiten ? [{ titel: "Arbeiten", wert: (z) => liste(z.arb) }] : []),
       ...(D.aktiv.tests ? [{ titel: "Tests", wert: (z) => liste(z.tst) }] : []),
-      ...(D.aktiv.mappe ? [{ titel: "Mappe", wert: (z) => liste(z.mpp) }] : []),
+      ...(D.aktiv.mappe ? [{ titel: "Abgabe", wert: (z) => liste(z.mpp) }] : []),
       ...(D.aktiv.mitarbeit ? [{ titel: "Mitarbeit", wert: (z) => z.mitarbeit }] : []),
       ...(D.berichtigungen.length ? [{ titel: "Berichtigung", wert: (z) => `${z.berAb} von ${D.berichtigungen.length}` }] : []),
       { titel: "Endnote", wert: (z) => z.endnote },
@@ -5325,7 +5326,7 @@ if (typeof document !== "undefined") {
       if (!t || !t.datum) return;
       const n = noteLesen((t.noten || {})[s.id]);
       if (n.note == null) return;
-      ereignisse.push({ art: "mappe", datum: t.datum, titel: t.titel || "Mappe", note: n.text, wert: notenWert(n.text), punkte: "", max: null, vermerk: "", schnitt: schnitt(Object.values(t.noten || {})) });
+      ereignisse.push({ art: "mappe", datum: t.datum, titel: t.titel || "Abgabe", note: n.text, wert: notenWert(n.text), punkte: "", max: null, vermerk: "", schnitt: schnitt(Object.values(t.noten || {})) });
     });
     const ereignisseIn = ereignisse.filter((e) => drin(e.datum)).sort((a, b) => a.datum.localeCompare(b.datum));
     const stunden = (k.mitarbeit || []).filter((m) => m && m.datum && drin(m.datum) && m.werte && ["+", "o", "−", "f"].includes(m.werte[s.id]))
@@ -5415,7 +5416,7 @@ if (typeof document !== "undefined") {
     const reihen = [];
     if (v.zeilen.arbeiten || arbeiten.length) reihen.push({ id: "arbeiten", name: "Arbeiten", h: 28 });
     if (v.zeilen.mitarbeit || mitLeiste) reihen.push({ id: "mitarbeit", name: "Mitarbeit", h: 34 });
-    if (v.zeilen.mappe || mappen.length) reihen.push({ id: "mappe", name: "Mappe", h: 28 });
+    if (v.zeilen.mappe || mappen.length) reihen.push({ id: "mappe", name: "Abgabe", h: 28 });
     if (v.zeilen.berichtigung || berichtigungen.length) reihen.push({ id: "berichtigung", name: "Berichtigung", h: 28 });
     const B = 760, L = reihen.length ? Math.round(Math.max(...reihen.map((r) => r.name.length)) * 6.2) + 14 : 28, R = 48, O = 20, H = 200, SO = O + H + 12,
       SH = reihen.reduce((a, r) => a + r.h, 0), XO = SO + SH + 16;
@@ -5532,7 +5533,7 @@ if (typeof document !== "undefined") {
       svgEl("line", { x1: 13, x2: 13, y1: 8, y2: 14, style: "stroke:var(--k-minus);stroke-width:2.5;stroke-linecap:round" })),
       "Mitarbeit je Stunde, + nach oben, o als Punkt, − nach unten, fehlt als x"));
     if (v.f.gew.has("mappe") && v.ereignisse.some((e) => e.art === "mappe" && e.wert != null)) teile.push(eintrag(
-      mini(svgEl("rect", { x: 1, y: 3, width: 14, height: 10, rx: 3, style: "fill:var(--muted)" })), "Mappe: Note der Kontrolle"));
+      mini(svgEl("rect", { x: 1, y: 3, width: 14, height: 10, rx: 3, style: "fill:var(--muted)" })), "Abgabe: Note der Kontrolle"));
     if (v.f.ber && v.berichtigungen.length) teile.push(eintrag(mini(...karteHaken(true, 8, 8, 6.5)), "Berichtigung abgegeben"),
       eintrag(mini(...karteHaken(false, 8, 8, 6.5)), "Berichtigung offen"));
     return el("div", { klasse: "karte-legende" }, teile);
@@ -5580,12 +5581,12 @@ if (typeof document !== "undefined") {
     });
     if (!v.perioden.length) return el("p", { klasse: "hint", text: "In keinem Zeitraum gibt es Noten für diese Person." });
     return el("div", { klasse: "tabelle-rahmen", stil: "padding:2px 6px" },
-      el("table", { klasse: "liste" }, el("thead", {}, el("tr", {}, ["Zeitraum", "Arbeiten", "Tests", "Mappe", "Mitarbeit", voll ? "Endnote" : "Note aus Auswahl", "Änderung"].map((t) => el("th", { text: t })))), tb));
+      el("table", { klasse: "liste" }, el("thead", {}, el("tr", {}, ["Zeitraum", "Arbeiten", "Tests", "Abgabe", "Mitarbeit", voll ? "Endnote" : "Note aus Auswahl", "Änderung"].map((t) => el("th", { text: t })))), tb));
   }
 
   // Alle Noten der Reihe nach, mit Punkten und Kursschnitt
   function karteListe(v, noten) {
-    const art = { arbeit: "Arbeit", test: "Test", mappe: "Mappe" };
+    const art = { arbeit: "Arbeit", test: "Test", mappe: "Abgabe" };
     const tb = el("tbody");
     const bereichVon = { arbeit: "arbeiten", test: "tests", mappe: "mappe" };
     const gezeigt = v.ereignisse.filter((e) => v.f.gew.has(bereichVon[e.art]));
@@ -5599,7 +5600,7 @@ if (typeof document !== "undefined") {
         el("td", { text: e.punkte ? (e.max != null ? `${e.punkte} von ${deG(e.max)}` : e.punkte) : "" }),
         el("td", { text: e.schnitt != null ? komma2(e.schnitt) : "" })));
     });
-    if (!gezeigt.length) return el("p", { klasse: "hint", text: v.ereignisse.length ? "In den gewählten Bereichen gibt es keine einzelnen Noten." : "Noch keine Arbeit, kein Test und keine Mappe." });
+    if (!gezeigt.length) return el("p", { klasse: "hint", text: v.ereignisse.length ? "In den gewählten Bereichen gibt es keine einzelnen Noten." : "Noch keine Arbeit, kein Test und keine Abgabe." });
     return el("div", { klasse: "tabelle-rahmen", stil: "padding:2px 6px" },
       el("table", { klasse: "liste" }, el("thead", {}, el("tr", {}, ["Datum", "Art", "Titel", "Note", "Punkte", "Kursschnitt"].map((t) => el("th", { text: t })))), tb));
   }
@@ -5617,7 +5618,7 @@ if (typeof document !== "undefined") {
       el("div", { klasse: "abschnitt-titel", text: "Alle Noten" }), karteListe(v, noten));
     // Mappen als eigener Punkt wie die Berichtigungen: jede Kontrolle der gewählten Zeiträume, auch ohne Note
     const mappen = (Array.isArray(k.mappe) ? k.mappe : []).filter((t) => t && (f.alleZr || (t.datum && v.drin(t.datum)))).sort((a, b) => (a.datum || "").localeCompare(b.datum || ""));
-    if (mappen.length) inhalt.append(el("div", { klasse: "abschnitt-titel", text: "Mappen" }),
+    if (mappen.length) inhalt.append(el("div", { klasse: "abschnitt-titel", text: "Abgaben" }),
       el("div", { klasse: "tabelle-rahmen", stil: "padding:2px 6px" }, el("table", { klasse: "liste" },
         el("thead", {}, el("tr", {}, ["Datum", "Titel", "Note"].map((t) => el("th", { text: t })))),
         el("tbody", {}, mappen.map((t) => {
@@ -5821,7 +5822,7 @@ if (typeof document !== "undefined") {
       const titel = (arr) => arr.map((a) => `${a.arbeit || a.titel || "Ohne Titel"} (${datumKurz(a.datum)})`).join(", ");
       const teile = [D.arbeiten.length ? `Arbeiten: ${titel(D.arbeiten)}` : "Keine Arbeit im Zeitraum"];
       if (D.tests.length) teile.push(`Tests: ${titel(D.tests)}`);
-      if (D.mappe.length) teile.push(`Mappe: ${titel(D.mappe)}`);
+      if (D.mappe.length) teile.push(`Abgabe: ${titel(D.mappe)}`);
       teile.push(`Mitarbeit: ${D.stunden.length} ${D.stunden.length === 1 ? "Stunde" : "Stunden"}`);
       info.textContent = teile.join(". ") + ".";
       inhalt.innerHTML = "";
@@ -5956,7 +5957,7 @@ if (typeof document !== "undefined") {
         });
       };
       aktualisieren();
-      const kopf = ["Name", "Klasse", ...(D.aktiv.arbeiten ? ["Arbeiten"] : []), ...(D.aktiv.tests ? ["Tests"] : []), ...(D.aktiv.mappe ? ["Mappe"] : []), "Mitarbeit", ...(D.berichtigungen.length ? ["Berichtigung"] : []), "Endnote"];
+      const kopf = ["Name", "Klasse", ...(D.aktiv.arbeiten ? ["Arbeiten"] : []), ...(D.aktiv.tests ? ["Tests"] : []), ...(D.aktiv.mappe ? ["Abgabe"] : []), "Mitarbeit", ...(D.berichtigungen.length ? ["Berichtigung"] : []), "Endnote"];
       inhalt.append(el("div", { klasse: "tabelle-rahmen fest", stil: "padding:2px 6px;margin-top:12px" },
         el("table", { klasse: "leistung-tab" }, el("thead", {}, el("tr", {}, kopf.map((t) => el("th", { text: t })))), tbody)));
       inhalt.append(el("p", { klasse: "hint", stil: "margin:10px 0 0;font-size:13px",
@@ -6036,7 +6037,7 @@ if (typeof document !== "undefined") {
         else niemand();
       }
 
-      abschnitt("Fehlende Noten", "Arbeiten und Tests ohne Punkte und Vermerk, Mappenkontrollen ohne Note");
+      abschnitt("Fehlende Noten", "Arbeiten und Tests ohne Punkte und Vermerk, Abgaben ohne Note");
       if (st.fehlend.length) inhalt.append(tab(["Name", "Klasse", "Es fehlt"], st.fehlend.map((x) => el("tr", {},
         el("td", { text: anzeige(x.z.s.name) }), el("td", { text: x.z.s.klasse || "" }), el("td", { text: x.fehlt.join(", ") })))));
       else niemand();
@@ -6055,7 +6056,7 @@ if (typeof document !== "undefined") {
         const angaben = [];
         if (D.aktiv.arbeiten) angaben.push(`Arbeiten: ${titel(D.arbeiten)}.`);
         if (D.aktiv.tests) angaben.push(`Tests: ${titel(D.tests)}.`);
-        if (D.aktiv.mappe) angaben.push(`Mappe: ${titel(D.mappe)}.`);
+        if (D.aktiv.mappe) angaben.push(`Abgabe: ${titel(D.mappe)}.`);
         if (D.stunden.length) angaben.push(`Mitarbeit aus ${D.stunden.length} ${D.stunden.length === 1 ? "Stunde" : "Stunden"}.`);
         const t = anteilText(D);
         const R2 = rundungPruefen(Z.rundung);
@@ -6205,7 +6206,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "16.12.2026 20:43";
+  const STAND = "16.12.2026 20:48";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
