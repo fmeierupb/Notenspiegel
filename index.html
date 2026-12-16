@@ -5334,11 +5334,10 @@ if (typeof document !== "undefined") {
       .map((t) => ({ datum: t.datum, ab: !!(t.ab && t.ab[s.id]) })).sort((a, b) => a.datum.localeCompare(b.datum));
     const kursTage = [...(k.arbeiten || []), ...(k.tests || []), ...(k.mappe || []), ...(k.mitarbeit || []), ...(Array.isArray(k.berichtigung) ? k.berichtigung : [])]
       .map((a) => a && a.datum).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d || "") && drin(d));
-    // Gerüst des Diagramms: Zeitachse und Zeilen aus dem ganzen Kurs über alle Zeiträume. So bleibt es bei jeder Auswahl und jeder Person an derselben Stelle
+    // Zeilen unter dem Notenfeld aus dem ganzen Kurs über alle Zeiträume. So bleibt das Diagramm bei jeder Auswahl und jeder Person gleich groß.
+    // Die Zeitachse richtet sich weiter nach den gewählten Zeiträumen
     const istTag = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || "") && drinAlle(d);
     const hat = (liste) => (Array.isArray(liste) ? liste : []).some((a) => a && istTag(a.datum));
-    const achsTage = [...(k.arbeiten || []), ...(k.tests || []), ...(k.mappe || []), ...(k.mitarbeit || []), ...(Array.isArray(k.berichtigung) ? k.berichtigung : [])]
-      .map((a) => a && a.datum).filter(istTag);
     const zeilen = { arbeiten: hat(k.arbeiten), mitarbeit: hat(k.mitarbeit), mappe: hat(k.mappe), berichtigung: hat(k.berichtigung) };
     // Zwischenstand: die Note aus den gewählten Bereichen, wie sie an jedem Tag mit neuer Note oder Mitarbeit stand, aus den Vorschlägen gerechnet.
     // Sind alle Bereiche gewählt, ist das die Endnote. Sonst zählen nur die gewählten, mit ihren Anteilen aus dem Schlüssel
@@ -5375,7 +5374,7 @@ if (typeof document !== "undefined") {
       // Df und zf: dieselbe Rechnung nur mit den gewählten Bereichen, für die Tabelle
       return { Z, D, z, Df, zf, stand, ende, endeVermerk };
     }).filter(Boolean);
-    return { ereignisse: ereignisseIn, stunden, berichtigungen, kursTage, achsTage, zeilen, alleZeitraeume, perioden, zeitraumListe, drin, f };
+    return { ereignisse: ereignisseIn, stunden, berichtigungen, kursTage, zeilen, perioden, zeitraumListe, drin, f };
   }
 
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -5401,7 +5400,7 @@ if (typeof document !== "undefined") {
 
   function karteDiagramm(v, noten) {
     const tag = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5;
-    const alle = (v.achsTage.length ? v.achsTage : v.kursTage.length ? v.kursTage : [...v.ereignisse, ...v.stunden].map((e) => e.datum)).map(tag);
+    const alle = (v.kursTage.length ? v.kursTage : [...v.ereignisse, ...v.stunden].map((e) => e.datum)).map(tag);
     let t0 = Math.min(...alle), t1 = Math.max(...alle);
     if (t1 - t0 < 21) { const m = (t0 + t1) / 2; t0 = m - 10.5; t1 = m + 10.5; }
     const luft = (t1 - t0) * 0.03;
@@ -5428,19 +5427,17 @@ if (typeof document !== "undefined") {
     const y = (w) => O + (Math.min(6, Math.max(2 / 3, w)) - 0.6) / 5.6 * H;
     const g = svgEl("svg", { viewBox: `0 0 ${B} ${XO + 6}`, class: "karte-svg", role: "img", "aria-label": "Verlauf der Noten und der Mitarbeit" });
     // Zeiträume als Bänder im Hintergrund
-    // Überlappen sich Zeiträume, weicht der Titel ans rechte Ende seines Bandes aus, statt über einem anderen zu stehen.
-    // Platz und Farbe richten sich nach allen Zeiträumen, gezeichnet werden nur die gewählten. So bleibt jedes Band, wo es ist
+    // Überlappen sich Zeiträume, weicht der Titel ans rechte Ende seines Bandes aus, statt über einem anderen zu stehen
     const titelPlatz = [];
     const frei = (l, r) => !titelPlatz.some(([a, b]) => l < b + 8 && r > a - 8);
-    v.alleZeitraeume.forEach((Z, i) => {
+    v.zeitraumListe.forEach((Z, i) => {
       const a = Math.max(t0, Z.von ? tag(Z.von) : t0), b = Math.min(t1, Z.bis ? tag(Z.bis) + 1 : t1);
       if (b <= a) return;
-      const gewaehlt = v.f.zr.has(Z.id);
-      if (gewaehlt) g.append(svgEl("rect", { x: xT(a), y: O - 16, width: xT(b) - xT(a), height: SO + SH - O + 16, style: i % 2 ? "fill:transparent" : "fill:var(--k-band)" }));
+      g.append(svgEl("rect", { x: xT(a), y: O - 16, width: xT(b) - xT(a), height: SO + SH - O + 16, style: i % 2 ? "fill:transparent" : "fill:var(--k-band)" }));
       if (xT(b) - xT(a) <= 60) return;
       const titel = Z.titel || "Ohne Titel", breit = titel.length * 6.2, l = xT(a) + 5, r = xT(b) - 5;
-      if (frei(l, l + breit)) { titelPlatz.push([l, l + breit]); if (gewaehlt) g.append(svgEl("text", { x: l, y: O - 5 }, titel)); }
-      else if (frei(r - breit, r)) { titelPlatz.push([r - breit, r]); if (gewaehlt) g.append(svgEl("text", { x: r, y: O - 5, "text-anchor": "end" }, titel)); }
+      if (frei(l, l + breit)) { titelPlatz.push([l, l + breit]); g.append(svgEl("text", { x: l, y: O - 5 }, titel)); }
+      else if (frei(r - breit, r)) { titelPlatz.push([r - breit, r]); g.append(svgEl("text", { x: r, y: O - 5, "text-anchor": "end" }, titel)); }
     });
     // Notenlinien
     for (let n = 1; n <= 6; n++) {
@@ -5618,6 +5615,16 @@ if (typeof document !== "undefined") {
     else inhalt.append(el("div", { klasse: "abschnitt-titel", text: "Verlauf" }), karteDiagramm(v, noten), karteLegende(v),
       el("div", { klasse: "abschnitt-titel", text: "Zeiträume" }), karteZeitraeume(v, noten),
       el("div", { klasse: "abschnitt-titel", text: "Alle Noten" }), karteListe(v, noten));
+    // Mappen als eigener Punkt wie die Berichtigungen: jede Kontrolle der gewählten Zeiträume, auch ohne Note
+    const mappen = (Array.isArray(k.mappe) ? k.mappe : []).filter((t) => t && (f.alleZr || (t.datum && v.drin(t.datum)))).sort((a, b) => (a.datum || "").localeCompare(b.datum || ""));
+    if (mappen.length) inhalt.append(el("div", { klasse: "abschnitt-titel", text: "Mappen" }),
+      el("div", { klasse: "tabelle-rahmen", stil: "padding:2px 6px" }, el("table", { klasse: "liste" },
+        el("thead", {}, el("tr", {}, ["Datum", "Titel", "Note"].map((t) => el("th", { text: t })))),
+        el("tbody", {}, mappen.map((t) => {
+          const roh = String((t.noten || {})[s.id] || "").trim(), n = noteLesen(roh);
+          return el("tr", {}, el("td", { text: datumKurz(t.datum) }), el("td", { text: t.titel || "Ohne Titel" }),
+            el("td", {}, n.note != null ? noteChip(n.note, n.tendenz, noten) : el("span", { klasse: "chip vermerk", text: roh || "keine Note" })));
+        })))));
     const ber = (Array.isArray(k.berichtigung) ? k.berichtigung : []).filter((t) => t && (f.alleZr || (t.datum && v.drin(t.datum)))).sort((a, b) => (a.datum || "").localeCompare(b.datum || ""));
     if (ber.length) inhalt.append(el("div", { klasse: "abschnitt-titel", text: "Berichtigungen" }),
       el("div", { klasse: "tabelle-rahmen", stil: "padding:2px 6px" }, el("table", { klasse: "liste" },
@@ -6198,7 +6205,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "16.12.2026 20:39";
+  const STAND = "16.12.2026 20:43";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
