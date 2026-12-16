@@ -5230,6 +5230,8 @@ if (typeof document !== "undefined") {
   let karteId = null;
   // Auswahl für die Karte: abgewählte Zeiträume und Bereiche, Neues ist damit von selbst gewählt
   const karteZeitraumAus = new Set(), karteBereichAus = new Set();
+  // Rolling Average der Linie: gesamt rechnet vom Anfang des Zeitraums bis zum Tag, woche und monat nur mit dem, was bis zum Tag in diesem Fenster liegt
+  let karteFenster = "gesamt";
   function karteAufbauen() {
     const p = $("panel-karte");
     p.innerHTML = "";
@@ -5255,7 +5257,7 @@ if (typeof document !== "undefined") {
       const zr = new Set(alleZ.filter((Z) => !karteZeitraumAus.has(Z.id)).map((Z) => Z.id));
       const ber = mitBer && !karteBereichAus.has("berichtigung");
       const gew = new Set(BEREICHE.filter((b) => !karteBereichAus.has(b.id)).map((b) => b.id));
-      return { zr, gew, ber, alleZr: zr.size === alleZ.length, voll: bereiche.every((b) => gew.has(b.id)) && (!mitBer || ber),
+      return { zr, gew, ber, fenster: karteFenster, alleZr: zr.size === alleZ.length, voll: bereiche.every((b) => gew.has(b.id)) && (!mitBer || ber),
         namen: [...bereiche.filter((b) => gew.has(b.id)).map((b) => b.name), ...(ber ? ["Berichtigung"] : [])] };
     };
     const filter = el("div");
@@ -5279,6 +5281,8 @@ if (typeof document !== "undefined") {
           else if (bereiche.filter((x) => f.gew.has(x.id)).length > 1) karteBereichAus.add(b.id);
         })),
         ...(mitBer ? [schalter("Berichtigung", f.ber, () => { if (f.ber) karteBereichAus.add("berichtigung"); else karteBereichAus.delete("berichtigung"); })] : [])));
+      filter.append(el("div", { klasse: "stunden" }, el("span", { text: "Rolling Average:" }),
+        ...[["woche", "1 Woche"], ["monat", "1 Monat"], ["gesamt", "Gesamter Betrachtungszeitraum"]].map(([id, text]) => schalter(text, f.fenster === id, () => { karteFenster = id; }))));
     };
     const inhalt = el("div");
     p.append(filter, inhalt);
@@ -5361,9 +5365,19 @@ if (typeof document !== "undefined") {
       const eigenM = eigeneVon(k, Z).mitarbeit[s.id];
       const mitV = z.mitEigen && !z.mitVermerk && z.mitVorschlag ? { id: s.id, d: notenWert(z.mitEigen) - notenWert(z.mitVorschlag), min: Math.min(1, notenWert(z.mitEigen)) } : null;
       const oTag = mitV ? { ...o, mitVersatz: mitV } : o, eigTag = !mitV && z.mitEigen ? { mitarbeit: { [s.id]: eigenM } } : {};
+      // Rolling Average: bei Woche und Monat zählt an jedem Tag nur, was in den 7 Tagen oder dem Monat bis zu diesem Tag liegt, nie vor dem Anfang des Zeitraums
+      const fensterVon = (d) => {
+        if (f.fenster !== "woche" && f.fenster !== "monat") return Z.von;
+        const J = +d.slice(0, 4), M = +d.slice(5, 7) - 1, T = +d.slice(8, 10);
+        let t;
+        if (f.fenster === "woche") t = new Date(Date.UTC(J, M, T - 6));
+        else { const letzter = new Date(Date.UTC(J, M, 0)).getUTCDate(); t = new Date(Date.UTC(J, M - 1, Math.min(T, letzter) + 1)); }
+        const iso = t.toISOString().slice(0, 10);
+        return Z.von && iso < Z.von ? Z.von : iso;
+      };
       const stand = tage.map((d) => {
-        const zz = zeitraumBerechnen(k, { ...Zf, bis: d }, eigTag, oTag).zeilen.find((x) => x.s.id === s.id);
-        return { datum: d, wert: zz ? zz.endWert : null };
+        const zz = zeitraumBerechnen(k, { ...Zf, von: fensterVon(d), bis: d }, eigTag, oTag).zeilen.find((x) => x.s.id === s.id);
+        return { datum: d, wert: zz ? zz.endWert : null, note: zz ? zz.endVorschlag : "" };
       }).filter((x) => x.wert != null);
       // Am Ende der Kurve: bei allen Bereichen die Endnote, sonst die gerundete Note aus den gewählten
       let ende = z.endnote, endeVermerk = z.endVermerk, Df = D, zf = z;
@@ -5372,6 +5386,8 @@ if (typeof document !== "undefined") {
         zf = Df.zeilen.find((x) => x.s.id === s.id) || z;
         ende = zf.endVorschlag; endeVermerk = "";
       }
+      // Beim Rolling Average steht am Ende der Linie die Note aus dem letzten Fenster. Die Tabelle der Zeiträume rechnet weiter mit dem ganzen Zeitraum
+      if (f.fenster === "woche" || f.fenster === "monat") { ende = stand.length ? stand[stand.length - 1].note : ""; endeVermerk = ""; }
       // Df und zf: dieselbe Rechnung nur mit den gewählten Bereichen, für die Tabelle
       return { Z, D, z, Df, zf, stand, ende, endeVermerk };
     }).filter(Boolean);
@@ -5526,7 +5542,8 @@ if (typeof document !== "undefined") {
     if (da("test")) teile.push(eintrag(mini(karteMarke("test", 8, 8, 5)), "Test"));
     if (v.f.gew.has("tests") && v.ereignisse.some((e) => e.schnitt != null && e.art === "test")) teile.push(eintrag(mini(svgEl("line", { x1: 1, x2: 15, y1: 8, y2: 8, style: "stroke:var(--muted);stroke-width:2.5;stroke-linecap:round;opacity:.55" })), "Kursschnitt"));
     if (v.perioden.some((P) => P.stand.length)) teile.push(eintrag(mini(svgEl("line", { x1: 1, x2: 15, y1: 8, y2: 8, style: "stroke:var(--text);stroke-width:2;opacity:.45" })),
-      v.f.voll ? "Zwischenstand der Endnote, am Ende die Endnote" : `Zwischenstand aus ${undListe(v.f.namen)}, am Ende die Note daraus`));
+      v.f.fenster === "woche" || v.f.fenster === "monat" ? `Rolling Average über ${v.f.fenster === "woche" ? "1 Woche" : "1 Monat"}${v.f.voll ? "" : ` aus ${undListe(v.f.namen)}`}, am Ende die Note daraus`
+        : v.f.voll ? "Zwischenstand der Endnote, am Ende die Endnote" : `Zwischenstand aus ${undListe(v.f.namen)}, am Ende die Note daraus`));
     if (v.f.gew.has("mitarbeit") && v.stunden.length) teile.push(eintrag(mini(
       svgEl("line", { x1: 3, x2: 3, y1: 8, y2: 2, style: "stroke:var(--k-plus);stroke-width:2.5;stroke-linecap:round" }),
       svgEl("circle", { cx: 8, cy: 8, r: 1.8, style: "fill:var(--muted)" }),
@@ -6206,7 +6223,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "16.12.2026 20:48";
+  const STAND = "16.12.2026 20:55";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
