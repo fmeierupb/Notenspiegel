@@ -777,59 +777,39 @@ function gauss(x, a, mu, s) {
   return a * Math.exp(-((x - mu) ** 2) / (2 * s * s));
 }
 
-// Ein Gaußfit wird nur gezeigt, wenn seine Spitze höchstens anderthalbmal so hoch ist wie der höchste Balken
-const FIT_HOECHSTENS = 1.5;
-// Levenberg-Marquardt für a * exp(-(x - mu)^2 / (2 s^2)), wie scipy.curve_fit
-function gaussFit(xs, ys, start) {
-  let p = start.slice();
-  const fehler = (q) => xs.reduce((sum, x, i) => sum + (ys[i] - gauss(x, q[0], q[1], q[2])) ** 2, 0);
-  let f = fehler(p), lambda = 1e-3;
-  for (let iter = 0; iter < 500; iter++) {
-    const JtJ = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], Jtr = [0, 0, 0];
-    xs.forEach((x, i) => {
-      const [a, mu, s] = p;
-      const e = Math.exp(-((x - mu) ** 2) / (2 * s * s));
-      const J = [e, a * e * (x - mu) / (s * s), a * e * (x - mu) ** 2 / (s * s * s)];
-      const r = ys[i] - a * e;
-      for (let j = 0; j < 3; j++) {
-        Jtr[j] += J[j] * r;
-        for (let k = 0; k < 3; k++) JtJ[j][k] += J[j] * J[k];
-      }
-    });
-    let verbessert = false;
-    for (let versuch = 0; versuch < 30; versuch++) {
-      const A = JtJ.map((zeile, j) => zeile.map((v, k) => v + (j === k ? lambda * (v || 1e-12) : 0)));
-      const d = loese3(A, Jtr);
-      if (!d) { lambda *= 10; continue; }
-      const q = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
-      const fq = fehler(q);
-      if (Number.isFinite(fq) && fq < f) {
-        const schritt = Math.abs(f - fq);
-        p = q; f = fq; lambda = Math.max(lambda / 10, 1e-12); verbessert = true;
-        if (schritt < 1e-14 * (1 + f)) iter = 1e9;
-        break;
-      }
-      lambda *= 10;
-    }
-    if (!verbessert) break;
-  }
-  return { a: p[0], mu: p[1], sigma: Math.abs(p[2]) };
+// Verteilungsfunktion der Normalverteilung, Fehler unter 2e-7
+function normalSumme(z) {
+  const x = Math.abs(z) / Math.SQRT2, t = 1 / (1 + 0.3275911 * x);
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  return 0.5 * (1 + (z >= 0 ? y : -y));
 }
-
-function loese3(A, b) {
-  const M = A.map((zeile, i) => [...zeile, b[i]]);
-  for (let c = 0; c < 3; c++) {
-    let pivot = c;
-    for (let r = c + 1; r < 3; r++) if (Math.abs(M[r][c]) > Math.abs(M[pivot][c])) pivot = r;
-    if (Math.abs(M[pivot][c]) < 1e-300) return null;
-    [M[c], M[pivot]] = [M[pivot], M[c]];
-    for (let r = 0; r < 3; r++) {
-      if (r === c) continue;
-      const faktor = M[r][c] / M[c][c];
-      for (let k = c; k < 4; k++) M[r][k] -= faktor * M[c][k];
+// Gaußfit an die Balken. Jeder Balken wird mit der Zahl der Arbeiten verglichen, die die Kurve in seiner Stufe erwartet:
+// Gesamtzahl mal Anteil der Normalverteilung zwischen den Grenzen der Stufe. Angepasst werden Zentrum und Breite mit kleinsten Quadraten,
+// die Gesamtzahl steht fest. So zählen auch ungleich breite Stufen richtig, und die Höhe der Kurve ist immer bestimmt.
+// Früher lief die Kurve durch die Balkenhöhen an den Stufenmitten, mit freier Höhe: Zu zwei gleich hohen Nachbarbalken passte dann
+// eine schmale Spitze dazwischen in jeder Höhe, und die Achse der Häufigkeit lief ins Unsinnige.
+// Schmaler als eine halbe Stufe wird die Kurve nicht, feiner lösen Balken nicht auf.
+// Gesucht wird auf einem Raster, das um den besten Punkt mehrfach verfeinert wird. Das bleibt im erlaubten Bereich und läuft nie davon.
+// Gezeichnet wird Gesamtzahl mal Dichte mal übliche Stufenbreite, also die erwartete Zahl in einer Stufe üblicher Breite an dieser Stelle
+function gaussFit(links, rechts, anzahl, muVon, muBis, sBis) {
+  const n = anzahl.reduce((x, y) => x + y, 0);
+  const stufe = links.map((l, i) => rechts[i] - l).sort((x, y) => x - y)[Math.floor(links.length / 2)];
+  const sVon = stufe / 2;
+  if (!(n > 0) || !(sBis > sVon) || !(muBis > muVon)) return null;
+  const fehler = (mu, sg) => anzahl.reduce((sum, y, i) => sum + (y - n * (normalSumme((rechts[i] - mu) / sg) - normalSumme((links[i] - mu) / sg))) ** 2, 0);
+  const N = 60;
+  let m0 = muVon, m1 = muBis, s0 = sVon, s1 = sBis, best = null;
+  for (let runde = 0; runde < 7; runde++) {
+    let b = null;
+    for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
+      const mu = m0 + (m1 - m0) * i / N, sg = s0 + (s1 - s0) * j / N, f = fehler(mu, sg);
+      if (!b || f < b.f) b = { f, mu, sg };
     }
+    best = b;
+    const dm = (m1 - m0) / N * 2, ds = (s1 - s0) / N * 2;
+    m0 = Math.max(muVon, b.mu - dm); m1 = Math.min(muBis, b.mu + dm); s0 = Math.max(sVon, b.sg - ds); s1 = Math.min(sBis, b.sg + ds);
   }
-  return [M[0][3] / M[0][0], M[1][3] / M[1][1], M[2][3] / M[2][2]];
+  return { a: n * stufe / (best.sg * Math.sqrt(2 * Math.PI)), mu: best.mu, sigma: best.sg };
 }
 
 function berechne(punkte, noten, maxPunkte) {
@@ -847,16 +827,11 @@ function berechne(punkte, noten, maxPunkte) {
   punkte.forEach((p) => anzahl[noteIndex(p)]++);
   const n = punkte.length;
   const mittel = punkte.reduce((s, p) => s + p, 0) / n;
-  const std = Math.sqrt(punkte.reduce((s, p) => s + (p - mittel) ** 2, 0) / n) || 1;
 
   let fit = null;
   if (n >= 2) {
-    const f = gaussFit(mitte, anzahl, [Math.max(...anzahl), mittel, std]);
-    // Nur sinnvolle Fits zeigen: Zentrum innerhalb der Punkte, Breite nicht größer als ein großer Teil der Skala
-    // Auch die Höhe muss zu den Balken passen. Liegen alle Arbeiten in zwei Nachbarstufen, passt eine beliebig hohe, schmale Spitze dazwischen genauso gut:
-    // Die Höhe ist dann nicht bestimmt und zöge die Achse der Häufigkeit ins Unsinnige
-    if ([f.a, f.mu, f.sigma].every(Number.isFinite) && f.a > 0 && f.a <= FIT_HOECHSTENS * Math.max(...anzahl) && f.sigma > 0.3 &&
-        f.mu >= 0 && f.mu <= maxPunkte && f.sigma <= 0.6 * maxPunkte) fit = f;
+    // Zentrum innerhalb der Punkte, Breite höchstens ein großer Teil der Skala
+    fit = gaussFit(links, rechts, anzahl, 0, maxPunkte, 0.6 * maxPunkte);
   }
 
   // Kreuze: gleiche Punktzahlen übereinander
@@ -1360,11 +1335,9 @@ function endnotenDiagramm(werte, noten, o, kreuzText = "Endnote einer Person") {
   const anzahl = noten.map(() => 0);
   xs.forEach((x) => { anzahl[noteIndex(x)]++; });
   const mittel = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : n / 2;
-  const std = xs.length ? Math.sqrt(xs.reduce((q, x) => q + (x - mittel) ** 2, 0) / xs.length) || 1 : 1;
   let fit = null;
   if (xs.length >= 2) {
-    const f = gaussFit(mitte, anzahl, [Math.max(...anzahl), mittel, std]);
-    if ([f.a, f.mu, f.sigma].every(Number.isFinite) && f.a > 0 && f.a <= FIT_HOECHSTENS * Math.max(...anzahl) && f.sigma > 0.15 && f.mu >= links[n - 1] && f.mu <= rechts[0] && f.sigma <= 0.6 * n) fit = f;
+    fit = gaussFit(links, rechts, anzahl, links[n - 1], rechts[0], 0.6 * n);
   }
   const stapel = new Map(), kreuze = [];
   [...xs].sort((a, b) => a - b).forEach((x) => { const h = stapel.get(x) || 0; kreuze.push({ x, y: h + 0.5 }); stapel.set(x, h + 1); });
@@ -6853,7 +6826,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "17.12.2026 14:01";
+  const STAND = "17.12.2026 14:09";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {

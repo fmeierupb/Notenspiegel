@@ -1,5 +1,5 @@
 // Hält die Seite für den Offline-Betrieb vor. Lädt nur die Programmdateien, nie Daten.
-const CACHE = "notenauswertung-f287ffacb0";
+const CACHE = "notenauswertung-2c953a5edd";
 const DATEIEN = ["./", "./index.html", "./manifest.webmanifest", "./icon-180.png", "./icon-192.png", "./icon-512.png", "./pdf.min.js", "./pdf.worker.min.js"];
 // Beim Einrichten alles frisch vom Server holen, am Zwischenspeicher des Browsers vorbei. Die Startseite muss zu der Fassung passen,
 // deren Prüfsumme im Namen des Speichers steht. Sonst gilt das Einrichten als gescheitert, die alte Fassung bleibt und der Browser versucht es beim nächsten Öffnen wieder

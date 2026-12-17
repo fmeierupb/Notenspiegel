@@ -8,7 +8,7 @@ const skripte = [...seite.toString("utf8").matchAll(/<script>([\s\S]*?)<\/script
 const ctx = vm.createContext({ console });
 // Ohne document läuft nur der Rechenteil, die Oberfläche wird übersprungen
 vm.runInContext(skripte[skripte.length - 1], ctx, { filename: "index.html" });
-const R = vm.runInContext("({ notenspiegel, runden, alsNote, notenWert, zeitraumBerechnen, kursBerechnen, zeitraumFuerKurs, zeitraumSpanne, fensterAnfang, berechne, RUNDUNG_DRITTEL, RUNDUNG_GANZ, STANDARD_EINST, kopie })", ctx);
+const R = vm.runInContext("({ notenspiegel, runden, alsNote, notenWert, zeitraumBerechnen, kursBerechnen, zeitraumFuerKurs, zeitraumSpanne, fensterAnfang, berechne, normalSumme, RUNDUNG_DRITTEL, RUNDUNG_GANZ, STANDARD_EINST, kopie })", ctx);
 
 let fehler = 0, anzahl = 0;
 const nah = (a, b) => typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 1e-6;
@@ -29,18 +29,26 @@ function gleich(name, ist, soll) {
   gleich("Notenspiegel 52 Punkte, halbe Punkte", R.notenspiegel(e).noten.map((n) => n.ab), [45, 38.5, 31, 23.5, 9.5, 0]);
 }
 
-// ----- Gaußfit: Liegen alle Arbeiten in zwei Nachbarstufen (5, 5 und weiter weg 3), ist die Höhe der Kurve nicht bestimmt. Dann gibt es keinen Fit -----
+// ----- Gaußfit: Jeder Balken wird mit der Zahl verglichen, die die Kurve in seiner Stufe erwartet. Die Höhe ist damit immer bestimmt -----
 {
   const e = R.kopie(R.STANDARD_EINST);
   e.gesamt = 43;
   const ns = R.notenspiegel(e);
   gleich("Notenspiegel 43 Punkte", ns.noten.map((n) => n.ab), [37.5, 32, 26, 19.5, 7.5, 0]);
-  const pkt = [8, 10, 10.5, 15.5, 17.5, 19.5, 20, 20.5, 21, 22, 33.5, 36, 36];
-  const a = R.berechne(pkt, ns.noten, ns.maxPunkte);
-  gleich("Verteilung 0, 0, 0, 5, 5, 0 mit 3 bei Gut", a.anzahl, [0, 3, 0, 5, 5, 0]);
-  gleich("Entarteter Gaußfit wird nicht gezeigt", a.fit, null);
-  const b = R.berechne([5, 12, 14, 16, 18, 20, 21, 22, 23, 24, 25, 27, 28, 30, 31, 33, 36, 40], ns.noten, ns.maxPunkte);
-  gleich("Gewöhnliche Verteilung behält ihren Fit", !!b.fit && b.fit.a <= 1.5 * Math.max(...b.anzahl), true);
+  const runde = (x) => Math.round(x * 10) / 10;
+  // Die Arbeit, bei der die alte Rechnung eine Spitze von 260 lieferte: 5 und 5 in Nachbarstufen, 3 bei Gut
+  const a = R.berechne([8, 10, 10.5, 15.5, 17.5, 19.5, 20, 20.5, 21, 22, 33.5, 36, 36], ns.noten, ns.maxPunkte);
+  gleich("Balken 5 und 5 mit 3 bei Gut", a.anzahl, [0, 3, 0, 5, 5, 0]);
+  gleich("Fit dazu: Zentrum, Breite, Spitze", [runde(a.fit.mu), runde(a.fit.sigma), runde(a.fit.a)], [20, 4.6, 6.8]);
+  // Zehn Arbeiten in zwei gleich breiten Nachbarstufen: Zentrum auf der Grenze 25,5, Breite an der Untergrenze von einer halben Stufe (3),
+  // Spitze 10 · 6 / (3 · Wurzel(2 Pi)) = 7,98
+  const b = R.berechne([20, 21, 22, 23, 24, 26, 27, 28, 29, 30], ns.noten, ns.maxPunkte);
+  gleich("Zwei Nachbarstufen: Zentrum", runde(b.fit.mu), 25.5);
+  gleich("Zwei Nachbarstufen: Breite", runde(b.fit.sigma), 3);
+  gleich("Zwei Nachbarstufen: Spitze", b.fit.a, 60 / (3 * Math.sqrt(2 * Math.PI)));
+  const c = R.berechne([5, 12, 14, 16, 18, 20, 21, 22, 23, 24, 25, 27, 28, 30, 31, 33, 36, 40], ns.noten, ns.maxPunkte);
+  gleich("Gewöhnliche Verteilung: Zentrum, Breite, Spitze", [runde(c.fit.mu), runde(c.fit.sigma), runde(c.fit.a)], [24.1, 7.4, 5.8]);
+  gleich("Normalverteilung bei 0 und 1,96", [Math.round(R.normalSumme(0) * 1e4) / 1e4, Math.round(R.normalSumme(1.96) * 1e4) / 1e4], [0.5, 0.975]);
 }
 
 // ----- Rundung eines Schnitts zur Note -----
