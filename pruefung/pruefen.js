@@ -8,7 +8,7 @@ const skripte = [...seite.toString("utf8").matchAll(/<script>([\s\S]*?)<\/script
 const ctx = vm.createContext({ console });
 // Ohne document läuft nur der Rechenteil, die Oberfläche wird übersprungen
 vm.runInContext(skripte[skripte.length - 1], ctx, { filename: "index.html" });
-const R = vm.runInContext("({ notenspiegel, runden, alsNote, notenWert, zeitraumBerechnen, kursBerechnen, zeitraumFuerKurs, zeitraumSpanne, fensterAnfang, RUNDUNG_DRITTEL, RUNDUNG_GANZ, STANDARD_EINST, kopie })", ctx);
+const R = vm.runInContext("({ notenspiegel, runden, alsNote, notenWert, zeitraumBerechnen, kursBerechnen, zeitraumFuerKurs, zeitraumSpanne, fensterAnfang, berechne, RUNDUNG_DRITTEL, RUNDUNG_GANZ, STANDARD_EINST, kopie })", ctx);
 
 let fehler = 0, anzahl = 0;
 const nah = (a, b) => typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 1e-6;
@@ -27,6 +27,20 @@ function gleich(name, ist, soll) {
   gleich("Notenspiegel Punktgrenzen", ns.noten.map((n) => n.ab), [87, 74, 60, 45, 18, 0]);
   e.gesamt = 52;
   gleich("Notenspiegel 52 Punkte, halbe Punkte", R.notenspiegel(e).noten.map((n) => n.ab), [45, 38.5, 31, 23.5, 9.5, 0]);
+}
+
+// ----- Gaußfit: Liegen alle Arbeiten in zwei Nachbarstufen (5, 5 und weiter weg 3), ist die Höhe der Kurve nicht bestimmt. Dann gibt es keinen Fit -----
+{
+  const e = R.kopie(R.STANDARD_EINST);
+  e.gesamt = 43;
+  const ns = R.notenspiegel(e);
+  gleich("Notenspiegel 43 Punkte", ns.noten.map((n) => n.ab), [37.5, 32, 26, 19.5, 7.5, 0]);
+  const pkt = [8, 10, 10.5, 15.5, 17.5, 19.5, 20, 20.5, 21, 22, 33.5, 36, 36];
+  const a = R.berechne(pkt, ns.noten, ns.maxPunkte);
+  gleich("Verteilung 0, 0, 0, 5, 5, 0 mit 3 bei Gut", a.anzahl, [0, 3, 0, 5, 5, 0]);
+  gleich("Entarteter Gaußfit wird nicht gezeigt", a.fit, null);
+  const b = R.berechne([5, 12, 14, 16, 18, 20, 21, 22, 23, 24, 25, 27, 28, 30, 31, 33, 36, 40], ns.noten, ns.maxPunkte);
+  gleich("Gewöhnliche Verteilung behält ihren Fit", !!b.fit && b.fit.a <= 1.5 * Math.max(...b.anzahl), true);
 }
 
 // ----- Rundung eines Schnitts zur Note -----

@@ -777,6 +777,8 @@ function gauss(x, a, mu, s) {
   return a * Math.exp(-((x - mu) ** 2) / (2 * s * s));
 }
 
+// Ein Gaußfit wird nur gezeigt, wenn seine Spitze höchstens anderthalbmal so hoch ist wie der höchste Balken
+const FIT_HOECHSTENS = 1.5;
 // Levenberg-Marquardt für a * exp(-(x - mu)^2 / (2 s^2)), wie scipy.curve_fit
 function gaussFit(xs, ys, start) {
   let p = start.slice();
@@ -851,7 +853,9 @@ function berechne(punkte, noten, maxPunkte) {
   if (n >= 2) {
     const f = gaussFit(mitte, anzahl, [Math.max(...anzahl), mittel, std]);
     // Nur sinnvolle Fits zeigen: Zentrum innerhalb der Punkte, Breite nicht größer als ein großer Teil der Skala
-    if ([f.a, f.mu, f.sigma].every(Number.isFinite) && f.a > 0 && f.sigma > 0.3 &&
+    // Auch die Höhe muss zu den Balken passen. Liegen alle Arbeiten in zwei Nachbarstufen, passt eine beliebig hohe, schmale Spitze dazwischen genauso gut:
+    // Die Höhe ist dann nicht bestimmt und zöge die Achse der Häufigkeit ins Unsinnige
+    if ([f.a, f.mu, f.sigma].every(Number.isFinite) && f.a > 0 && f.a <= FIT_HOECHSTENS * Math.max(...anzahl) && f.sigma > 0.3 &&
         f.mu >= 0 && f.mu <= maxPunkte && f.sigma <= 0.6 * maxPunkte) fit = f;
   }
 
@@ -1360,7 +1364,7 @@ function endnotenDiagramm(werte, noten, o, kreuzText = "Endnote einer Person") {
   let fit = null;
   if (xs.length >= 2) {
     const f = gaussFit(mitte, anzahl, [Math.max(...anzahl), mittel, std]);
-    if ([f.a, f.mu, f.sigma].every(Number.isFinite) && f.a > 0 && f.sigma > 0.15 && f.mu >= links[n - 1] && f.mu <= rechts[0] && f.sigma <= 0.6 * n) fit = f;
+    if ([f.a, f.mu, f.sigma].every(Number.isFinite) && f.a > 0 && f.a <= FIT_HOECHSTENS * Math.max(...anzahl) && f.sigma > 0.15 && f.mu >= links[n - 1] && f.mu <= rechts[0] && f.sigma <= 0.6 * n) fit = f;
   }
   const stapel = new Map(), kreuze = [];
   [...xs].sort((a, b) => a - b).forEach((x) => { const h = stapel.get(x) || 0; kreuze.push({ x, y: h + 0.5 }); stapel.set(x, h + 1); });
@@ -6849,7 +6853,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "17.12.2026 08:52";
+  const STAND = "17.12.2026 14:01";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
