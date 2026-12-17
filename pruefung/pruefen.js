@@ -1,0 +1,153 @@
+// Prüft die Notenrechnung an festen Beispielen, die von Hand nachgerechnet sind. Läuft mit Node: node pruefung/pruefen.js
+// Die Datei gehört nicht zum Tool, sie wird weder geladen noch offline vorgehalten.
+"use strict";
+const fs = require("fs"), path = require("path"), vm = require("vm"), crypto = require("crypto");
+const ordner = path.join(__dirname, "..");
+const seite = fs.readFileSync(path.join(ordner, "index.html"));
+const skripte = [...seite.toString("utf8").matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+const ctx = vm.createContext({ console });
+// Ohne document läuft nur der Rechenteil, die Oberfläche wird übersprungen
+vm.runInContext(skripte[skripte.length - 1], ctx, { filename: "index.html" });
+const R = vm.runInContext("({ notenspiegel, runden, alsNote, notenWert, zeitraumBerechnen, kursBerechnen, zeitraumFuerKurs, zeitraumSpanne, fensterAnfang, RUNDUNG_DRITTEL, RUNDUNG_GANZ, STANDARD_EINST, kopie })", ctx);
+
+let fehler = 0, anzahl = 0;
+const nah = (a, b) => typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 1e-6;
+function gleich(name, ist, soll) {
+  anzahl++;
+  const ok = typeof soll === "number" ? nah(ist, soll) : JSON.stringify(ist) === JSON.stringify(soll);
+  if (!ok) { fehler++; console.log(`FALSCH  ${name}: ist ${JSON.stringify(ist)}, soll ${JSON.stringify(soll)}`); }
+}
+
+// ----- Notenspiegel: 100 Punkte, Grenzen 87, 74, 60, 45 und 18 Prozent -----
+{
+  const e = R.kopie(R.STANDARD_EINST);
+  e.gesamt = 100;
+  const ns = R.notenspiegel(e);
+  gleich("Notenspiegel ohne Fehler", ns.fehler, []);
+  gleich("Notenspiegel Punktgrenzen", ns.noten.map((n) => n.ab), [87, 74, 60, 45, 18, 0]);
+  e.gesamt = 52;
+  gleich("Notenspiegel 52 Punkte, halbe Punkte", R.notenspiegel(e).noten.map((n) => n.ab), [45, 38.5, 31, 23.5, 9.5, 0]);
+}
+
+// ----- Rundung eines Schnitts zur Note -----
+gleich("ganze Noten 1,49", R.alsNote(1.49, R.RUNDUNG_GANZ), "1");
+gleich("ganze Noten 1,50", R.alsNote(1.5, R.RUNDUNG_GANZ), "2");
+gleich("ganze Noten 4,49", R.alsNote(4.49, R.RUNDUNG_GANZ), "4");
+gleich("ganze Noten 5,50", R.alsNote(5.5, R.RUNDUNG_GANZ), "6");
+gleich("mit Tendenz 1,60", R.alsNote(1.6, R.RUNDUNG_DRITTEL), "2+");
+gleich("mit Tendenz 2,00", R.alsNote(2.0, R.RUNDUNG_DRITTEL), "2");
+gleich("mit Tendenz 2,20", R.alsNote(2.2, R.RUNDUNG_DRITTEL), "2−");
+gleich("Notenwert 2+", R.notenWert("2+"), 2 - 1 / 3);
+gleich("Notenwert 3−", R.notenWert("3−"), 3 + 1 / 3);
+
+// ----- Ein kleiner Kurs mit zwei Quartalen -----
+const P = (a, b) => [{ id: "a", name: "Abel, Anna", klasse: "8a", punkte: "10", note: a }, ...(b == null ? [] : [{ id: "b", name: "Berg, Ben", klasse: "8a", punkte: "5", note: b }])];
+const kurs = () => ({
+  id: "k", name: "Mathe 8", schueler: [{ id: "a", name: "Abel, Anna", klasse: "8a" }, { id: "b", name: "Berg, Ben", klasse: "8a" }],
+  arbeiten: [{ id: "a1", arbeit: "KA 1", datum: "2026-10-05", punkte: P("2", "4") }, { id: "a2", arbeit: "KA 2", datum: "2026-12-14", punkte: P("3", "5") }],
+  tests: [{ id: "t1", arbeit: "Test 1", datum: "2026-10-10", punkte: P("3", null) }],
+  mitarbeit: [
+    { datum: "2026-09-01", werte: { a: "+", b: "−" } }, { datum: "2026-09-08", werte: { a: "+", b: "−" } },
+    { datum: "2026-09-15", werte: { a: "o", b: "o" } }, { datum: "2026-09-22", werte: { a: "−", b: "f" } },
+    { datum: "2026-11-10", werte: { a: "+", b: "o" } }, { datum: "2026-11-17", werte: { a: "+", b: "o" } },
+  ],
+  mappe: [{ id: "m1", titel: "Mappe", datum: "2026-10-20", noten: { a: "1", b: "5" } }],
+  berichtigung: [{ id: "b1", titel: "Berichtigung KA 1", datum: "2026-10-25", ab: { a: true } }],
+  zeitraum: {},
+});
+const SL = { arbeiten: 50, tests: 20, mitarbeit: 20, mappe: 10 };
+const Q1 = { id: "q1", titel: "Quartal 1", von: "2026-08-01", bis: "2026-11-02", schluessel: SL, berichtigung: 5 };
+const Q2 = { id: "q2", titel: "Quartal 2", von: "2026-11-03", bis: "2027-01-31", schluessel: SL, berichtigung: 5 };
+const HJ = { id: "hj", titel: "Halbjahr", von: "2026-08-01", bis: "2027-01-31", schluessel: SL, berichtigung: 5 };
+const o = { wert: { plus: 1, o: 3, minus: 5 }, mitTendenz: false, endSechs: false };
+const zeile = (D, id) => D.zeilen.find((z) => z.s.id === id);
+
+{
+  const D = R.zeitraumBerechnen(kurs(), Q1, {}, o), a = zeile(D, "a"), b = zeile(D, "b");
+  // Anna: Mitarbeit (1 + 1 + 3 + 5) / 4 = 2,5, gerundet 3. Basis (50·2 + 20·3 + 20·3 + 10·1) / 100 = 2,30. Eine Berichtigung: 0,95 · 2,30 + 0,05 = 2,235
+  gleich("Q1 Anna Mitarbeit Vorschlag", a.mitVorschlag, "3");
+  gleich("Q1 Anna Basis", a.endBasis, 2.3);
+  gleich("Q1 Anna Endwert", a.endWert, 2.235);
+  gleich("Q1 Anna Endnote", a.endnote, "2");
+  // Ben: kein Test, also 50, 20 und 10 von 80. Mitarbeit (5 + 5 + 3) / 3 = 4,33, gerundet 4, einmal gefehlt. (50·4 + 20·4 + 10·5) / 80 = 4,125
+  gleich("Q1 Ben fehlt", b.fehlt, 1);
+  gleich("Q1 Ben Mitarbeit Vorschlag", b.mitVorschlag, "4");
+  gleich("Q1 Ben Endwert", b.endWert, 4.125);
+  gleich("Q1 Ben Endnote", b.endnote, "4");
+}
+{
+  const D = R.zeitraumBerechnen(kurs(), Q2, {}, o);
+  // Im zweiten Quartal gibt es nur Arbeit und Mitarbeit: 50 und 20 von 70. Anna (50·3 + 20·1) / 70, Ben (50·5 + 20·3) / 70
+  gleich("Q2 Anna Endwert", zeile(D, "a").endWert, 170 / 70);
+  gleich("Q2 Ben Endwert", zeile(D, "b").endWert, 310 / 70);
+  gleich("Q2 Anteile", [D.anteile.arbeiten, D.anteile.tests, D.anteile.mitarbeit, D.anteile.mappe].map((x) => Math.round(x * 1000) / 1000), [0.714, 0, 0.286, 0]);
+}
+{
+  // Ganzes Halbjahr als ein Zeitraum. Anna: Arbeiten 2,5, Test 3, Mitarbeit (1+1+3+5+1+1) / 6 = 2, Abgabe 1. Basis 2,35, mit Berichtigung 2,2825
+  const D = R.zeitraumBerechnen(kurs(), HJ, {}, o);
+  gleich("Halbjahr Anna Endwert", zeile(D, "a").endWert, 2.2825);
+}
+{
+  // Eigene Noten: eigene Mitarbeitsnote 1 statt Vorschlag 3. Basis (100 + 60 + 20 + 10) / 100 = 1,90, mit Berichtigung 1,855. Eigene Endnote geht vor
+  const D = R.zeitraumBerechnen(kurs(), Q1, { mitarbeit: { a: "1" }, note: { b: "3" } }, o);
+  gleich("Q1 Anna eigene Mitarbeit", zeile(D, "a").endWert, 1.855);
+  gleich("Q1 Ben eigene Endnote", zeile(D, "b").endnote, "3");
+  gleich("Q1 Ben Vorschlag bleibt", zeile(D, "b").endVorschlag, "4");
+}
+{
+  // Eigener Schlüssel des Kurses: 50 Arbeiten, 50 Mitarbeit. Anna (50·2 + 50·3) / 100 = 2,5, mit Berichtigung 2,425
+  const k = kurs();
+  k.zeitraum.q1 = { schluessel: { arbeiten: 50, tests: 0, mitarbeit: 50, mappe: 0 } };
+  gleich("Schlüssel je Kurs greift", R.zeitraumFuerKurs(k, Q1).schluessel, { arbeiten: 50, tests: 0, mitarbeit: 50, mappe: 0 });
+  gleich("Ohne eigenen Schlüssel gilt der Zeitraum", R.zeitraumFuerKurs(kurs(), Q1), Q1);
+  const D = R.kursBerechnen(k, Q1, [Q1, Q2], () => ({}), o);
+  gleich("Schlüssel je Kurs Anna Endwert", zeile(D, "a").endWert, 2.425);
+}
+{
+  // Rolling Average
+  gleich("Fenster Woche", R.fensterAnfang("2026-12-16", "woche", "2026-08-01"), "2026-12-10");
+  gleich("Fenster Monat", R.fensterAnfang("2026-12-16", "monat", "2026-08-01"), "2026-11-17");
+  gleich("Fenster Monat am 31.3.", R.fensterAnfang("2026-03-31", "monat", ""), "2026-03-01");
+  gleich("Fenster nie vor dem Zeitraum", R.fensterAnfang("2026-08-03", "woche", "2026-08-01"), "2026-08-01");
+  gleich("Fenster gesamt", R.fensterAnfang("2026-12-16", "gesamt", "2026-08-01"), "2026-08-01");
+  // Woche bis 15.9.: nur die Stunde vom 15.9. mit o, also 3. Woche bis 8.9.: nur +, also 1
+  const am = (tag) => zeile(R.zeitraumBerechnen(kurs(), { ...Q1, von: R.fensterAnfang(tag, "woche", Q1.von), bis: tag }, {}, o), "a").endWert;
+  gleich("Rolling Average Woche bis 15.9.", am("2026-09-15"), 3);
+  gleich("Rolling Average Woche bis 8.9.", am("2026-09-08"), 1);
+}
+{
+  // Mittel aus Zeiträumen
+  const liste = [Q1, Q2], eig = () => ({});
+  const MN = { id: "m", titel: "Halbjahr", schluessel: SL, mittelAus: ["q1", "q2"], mittelArt: "noten" }, MW = { ...MN, mittelArt: "werte" };
+  gleich("Spanne des Mittels", R.zeitraumSpanne(MN, liste), { von: "2026-08-01", bis: "2027-01-31" });
+  let D = R.kursBerechnen(kurs(), MN, liste, eig, o);
+  // Aus den Noten: Anna (2 + 2) / 2, Ben (4 + 4) / 2
+  gleich("Mittel aus Noten Anna", zeile(D, "a").endWert, 2);
+  gleich("Mittel aus Noten Ben", zeile(D, "b").endnote, "4");
+  gleich("Mittel Teile Anna", zeile(D, "a").mittelTeile.map((t) => t.note), ["2", "2"]);
+  D = R.kursBerechnen(kurs(), MW, liste, eig, o);
+  // Aus den ungerundeten Werten: Anna (2,235 + 170/70) / 2, Ben (4,125 + 310/70) / 2
+  gleich("Mittel aus Werten Anna", zeile(D, "a").endWert, (2.235 + 170 / 70) / 2);
+  gleich("Mittel aus Werten Ben", zeile(D, "b").endWert, (4.125 + 310 / 70) / 2);
+  // Eigene Endnote 1 im ersten Quartal zählt im Mittel mit: Noten (1 + 2) / 2 = 1,5, also 2. Werte (1 + 170/70) / 2
+  const eigQ = (T) => (T.id === "q1" ? { note: { a: "1" } } : {});
+  gleich("Mittel aus Noten mit eigener Note", zeile(R.kursBerechnen(kurs(), MN, liste, eigQ, o), "a").endWert, 1.5);
+  gleich("Mittel aus Noten mit eigener Note gerundet", zeile(R.kursBerechnen(kurs(), MN, liste, eigQ, o), "a").endnote, "2");
+  gleich("Mittel aus Werten mit eigener Note", zeile(R.kursBerechnen(kurs(), MW, liste, eigQ, o), "a").endWert, (1 + 170 / 70) / 2);
+  // Eigene Endnote im Mittel selbst geht vor
+  gleich("Eigene Endnote im Mittel", zeile(R.kursBerechnen(kurs(), MN, liste, (T) => (T.id === "m" ? { note: { a: "3" } } : {}), o), "a").endnote, "3");
+  // Stichtag vor dem zweiten Quartal: nur das erste zählt
+  D = R.kursBerechnen(kurs(), MW, liste, eig, o, (T) => (T.von > "2026-10-31" ? null : { ...T, bis: "2026-10-31" }));
+  gleich("Mittel bis zum Stichtag", zeile(D, "a").endWert, 2.235);
+}
+
+// ----- Fassung: Der Name des Offline-Speichers muss zur Startseite passen, sonst richtet der Browser die Fassung nicht ein -----
+{
+  const sw = fs.readFileSync(path.join(ordner, "sw.js"), "utf8");
+  const name = (/const CACHE = "notenauswertung-([0-9a-f]{10})";/.exec(sw) || [])[1];
+  gleich("Offline-Speicher passt zur Startseite", name, crypto.createHash("sha1").update(seite).digest("hex").slice(0, 10));
+  gleich("Fassung hat Datum und Uhrzeit", /const STAND = "\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}";/.test(seite.toString("utf8")), true);
+}
+
+console.log(fehler ? `${fehler} von ${anzahl} Prüfungen falsch.` : `Alle ${anzahl} Prüfungen stimmen.`);
+process.exit(fehler ? 1 : 0);

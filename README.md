@@ -11,3 +11,7 @@ Namen, Klassen, Kurse, im Kurs gespeicherte Arbeiten und Tests (Punkte und Noten
 ## Enthaltener Fremdcode
 
 pdf.js 3.11.174 der Mozilla Foundation, Apache-Lizenz 2.0, zum Lesen von PDF-Listen.
+
+## Prüfung der Rechnung
+
+`node pruefung/pruefen.js` rechnet feste, von Hand nachgerechnete Beispiele durch (Notenspiegel, Rundung, Endnote, Berichtigung, Rolling Average, Schlüssel je Kurs, Mittel aus Zeiträumen) und prüft, dass der Name des Offline-Speichers in `sw.js` zur Startseite passt. Die Datei gehört nicht zum Tool und wird nicht offline vorgehalten.

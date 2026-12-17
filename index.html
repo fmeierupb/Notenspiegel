@@ -319,6 +319,12 @@
   .kurs-tabelle td.kl { width: 7em; }
   .kurs-tabelle td.weg { width: 2.5em; }
   .kurs-tabelle td.weg button { background: transparent; color: var(--muted); padding: 4px 8px; font-weight: 400; }
+  .kurs-tabelle td.weg button.gefahr { background: var(--error); color: #fff; white-space: nowrap; }
+  .entfernt-liste { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 4px; }
+  .entfernt-liste > div { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+  #speicher-warnung { position: fixed; top: 0; left: 0; right: 0; z-index: 50; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; background: #b3261e; color: #fff; font-size: 14px; }
+  #speicher-warnung span { flex: 1 1 260px; }
+  #speicher-warnung button { background: #fff; color: #1c1c1c; }
 
   /* Import */
   textarea { font: 14px/1.4 ui-monospace, Consolas, monospace; width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--feld); color: var(--text); resize: vertical; }
@@ -335,7 +341,13 @@
   .vorschau .marke { font-size: 12px; color: var(--muted); }
   /* Sperre beim Öffnen */
   #sperre { display: none; }
-  html.gesperrt main, html.gesperrt #thema { visibility: hidden; }
+  html.gesperrt main, html.gesperrt #thema, html.gesperrt #jetzt-sperren { visibility: hidden; }
+  #jetzt-sperren {
+    position: absolute; top: calc(12px + env(safe-area-inset-top, 0px)); right: 112px; z-index: 5;
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    font-weight: 500; font-size: 14px; padding: 6px 12px;
+  }
+  @media (max-width: 560px) { #jetzt-sperren { top: calc(50px + env(safe-area-inset-top, 0px)); right: 12px; } }
   html.gesperrt #sperre { display: flex; position: fixed; inset: 0; z-index: 100; background: var(--bg); align-items: center; justify-content: center; padding: 24px 16px; }
   .sperre-karte { width: 100%; max-width: 420px; text-align: center; }
   .sperre-karte p { color: var(--muted); }
@@ -365,6 +377,7 @@
 </head>
 <body>
 <button id="thema" type="button"></button>
+<button id="jetzt-sperren" type="button" hidden>Jetzt sperren</button>
 <div id="sperre" role="dialog" aria-modal="true" aria-labelledby="sperre-titel">
   <div class="sperre-karte">
     <h1 id="sperre-titel">Notenauswertung</h1>
@@ -486,6 +499,7 @@
         <button id="fotos-oeffnen" class="zweit" type="button">Fotos aus WebUntis</button>
       </div>
       <div id="kurs-editor"></div>
+      <div id="staende"></div>
     </div>
     <div class="dialog-fuss">
       <button id="backup-sichern" class="leise" type="button">Backup-Datei erstellen</button>
@@ -535,6 +549,14 @@
       <button id="pw-abbrechen" class="zweit rechts" type="button">Abbrechen</button>
       <button id="pw-ok" type="button">OK</button>
     </div>
+  </div>
+</dialog>
+
+<dialog id="frage-dialog" style="width:min(560px, calc(100vw - 32px))">
+  <div class="dialog-innen">
+    <div class="dialog-kopf"><h2 id="frage-titel" tabindex="-1"></h2></div>
+    <div class="dialog-inhalt" id="frage-text"></div>
+    <div class="dialog-fuss" id="frage-knoepfe"></div>
   </div>
 </dialog>
 
@@ -1001,6 +1023,23 @@ function alsNote(w, R = RUNDUNG_DRITTEL, sechsMitTendenz = true) {
   if (ganz < 6 && v >= R.minus + verschiebung - 1e-9) return `${ganz}−`;
   return String(ganz);
 }
+// Von und bis eines Zeitraums. Ein Zeitraum „Mittel aus“ reicht vom frühesten Anfang bis zum spätesten Ende seiner Teile
+function zeitraumSpanne(Z, liste) {
+  if (!Z || !Array.isArray(Z.mittelAus)) return { von: (Z && Z.von) || "", bis: (Z && Z.bis) || "" };
+  const teile = Z.mittelAus.map((id) => (liste || []).find((x) => x && x.id === id && !Array.isArray(x.mittelAus))).filter(Boolean);
+  const von = teile.map((x) => x.von || ""), bis = teile.map((x) => x.bis || "");
+  return { von: von.length && von.every(Boolean) ? von.sort()[0] : "", bis: bis.length && bis.every(Boolean) ? bis.sort()[bis.length - 1] : "" };
+}
+// Anfang des Fensters für den Rolling Average: die 7 Tage oder der Monat bis zum Tag, nie vor dem Anfang des Zeitraums
+function fensterAnfang(tag, fenster, von) {
+  if (fenster !== "woche" && fenster !== "monat") return von || "";
+  const J = +tag.slice(0, 4), M = +tag.slice(5, 7) - 1, T = +tag.slice(8, 10);
+  let t;
+  if (fenster === "woche") t = new Date(Date.UTC(J, M, T - 6));
+  else { const letzter = new Date(Date.UTC(J, M, 0)).getUTCDate(); t = new Date(Date.UTC(J, M - 1, Math.min(T, letzter) + 1)); }
+  const iso = t.toISOString().slice(0, 10);
+  return von && iso < von ? von : iso;
+}
 // Mitarbeit aus den Zeichen: jedes Zeichen zählt als eine Note, davon der Schnitt
 function mitarbeitWert(z, wert) {
   const n = z["+"] + z.o + z["−"];
@@ -1062,6 +1101,48 @@ function zeitraumBerechnen(k, Z, eigene, o) {
     z.endnote = z.endEigen || z.endVorschlag;
   });
   return { arbeiten, tests, mappe, stunden, berichtigungen, aktiv, anteile, zeilen };
+}
+// Der Zeitraum, wie er für einen Kurs gilt: mit dem eigenen Schlüssel des Kurses, wenn er einen hat. Sonst gilt der Schlüssel des Zeitraums
+function zeitraumFuerKurs(k, Z) {
+  const e = k && k.zeitraum && typeof k.zeitraum === "object" ? k.zeitraum[Z.id] : null;
+  const s = e && e.schluessel && typeof e.schluessel === "object" ? e.schluessel : null;
+  if (!s) return Z;
+  const basis = Z.schluessel || STANDARD_SCHLUESSEL, schluessel = {};
+  BEREICHE.forEach((b) => { const w = Number(s[b.id]); schluessel[b.id] = Number.isFinite(w) && w >= 0 ? w : basis[b.id]; });
+  return { ...Z, schluessel };
+}
+// Ein Zeitraum für einen Kurs gerechnet. Kennt den eigenen Schlüssel des Kurses und Zeiträume „Mittel aus“.
+// eigeneVon(T) liefert die eigenen Noten des Kurses im Zeitraum T. aendern(T) passt einen Zeitraum vor dem Rechnen an,
+// etwa auf gewählte Bereiche oder einen Stichtag, und liefert null, wenn er nicht zählen soll.
+// „Mittel aus“: Die Endnote ist das Mittel aus den Endnoten der Teile, entweder aus den Noten, wie sie dort stehen (eigene Note vor Vorschlag),
+// oder aus den ungerundeten Werten. Die Spalten der Bereiche zeigen alles aus der ganzen Spanne, in die Endnote gehen sie nur über die Teile ein
+function kursBerechnen(k, Z, liste, eigeneVon, o, aendern) {
+  const an = aendern || ((T) => T);
+  if (!Array.isArray(Z.mittelAus)) {
+    const T = an(zeitraumFuerKurs(k, Z));
+    return T ? zeitraumBerechnen(k, T, eigeneVon(Z), o) : null;
+  }
+  const sp = zeitraumSpanne(Z, liste), eig = eigeneVon(Z) || {};
+  // Die eigene Mitarbeitsnote gehört zu den Teilen, im Mittel selbst gibt es nur eine eigene Endnote
+  const D = zeitraumBerechnen(k, { ...Z, von: sp.von, bis: sp.bis }, { note: eig.note || {} }, o);
+  const teile = Z.mittelAus.map((id) => (liste || []).find((x) => x && x.id === id && !Array.isArray(x.mittelAus))).filter(Boolean);
+  const erg = teile.map((T) => { const TT = an(zeitraumFuerKurs(k, T)); return TT ? { T, D: zeitraumBerechnen(k, TT, eigeneVon(T), o) } : null; }).filter(Boolean);
+  const art = Z.mittelArt === "werte" ? "werte" : "noten";
+  D.zeilen.forEach((z) => {
+    z.mittelTeile = erg.map(({ T, D: DT }) => {
+      const zt = DT.zeilen.find((x) => x.s.id === z.s.id);
+      if (!zt) return null;
+      const wert = art === "noten" ? notenWert(zt.endnote) : zt.endEigen && !zt.endVermerk ? notenWert(zt.endEigen) : zt.endVermerk ? null : zt.endWert;
+      return wert == null ? null : { titel: T.titel || "Ohne Titel", note: zt.endnote, wert };
+    }).filter(Boolean);
+    z.endBasis = null; z.berAnteil = 0;
+    z.endWert = z.mittelTeile.length ? z.mittelTeile.reduce((a, t) => a + t.wert, 0) / z.mittelTeile.length : null;
+    z.endVorschlag = alsNote(z.endWert, rundungPruefen(Z.rundung), o.endSechs);
+    z.endnote = z.endEigen || z.endVorschlag;
+  });
+  BEREICHE.forEach((b) => { D.anteile[b.id] = 0; });
+  D.mittel = { art, teile: erg.map((x) => x.T.titel || "Ohne Titel") };
+  return D;
 }
 // Die Bereiche einer Person kurz als Text, etwa „Arbeiten 4,67 · Mitarbeit 4−“
 const bereichsText = (z, D) => BEREICHE.filter((b) => D.anteile[b.id] > 0 && z.werte[b.id] != null)
@@ -2885,7 +2966,15 @@ if (typeof document !== "undefined") {
   const KURSE_KEY = "notenauswertung-kurse-v1";
   const lesen = (key) => { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch (e) { return null; } };
   let nichtsMehrSchreiben = false;
-  const schreiben = (key, wert) => { if (nichtsMehrSchreiben) return false; try { localStorage.setItem(key, JSON.stringify(wert)); return true; } catch (e) { return false; } };
+  // Lehnt der Browser das Speichern von Kursen, Zeiträumen, Einstellungen oder Eingaben ab, bleibt das sichtbar, bis es wieder klappt.
+  // Sonst wäre alles seitdem nach dem Schließen still verloren
+  const gescheitert = new Set();
+  const WICHTIG = /-(kurse|zeitraeume|einstellungen|entwurf)-v1$/;
+  const schreiben = (key, wert) => {
+    if (nichtsMehrSchreiben) return false;
+    try { localStorage.setItem(key, JSON.stringify(wert)); if (gescheitert.delete(key)) speicherMeldung(); return true; }
+    catch (e) { if (WICHTIG.test(key)) { gescheitert.add(key); speicherMeldung(); } return false; }
+  };
   const entfernen = (key) => { try { localStorage.removeItem(key); } catch (e) { /* ohne Speicher */ } };
   const neueId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
   function el(tag, eigenschaften = {}, ...kinder) {
@@ -2899,6 +2988,35 @@ if (typeof document !== "undefined") {
     }
     kinder.flat().forEach((k) => k != null && e.append(k));
     return e;
+  }
+  function speicherMeldung() {
+    let b = document.getElementById("speicher-warnung");
+    if (!gescheitert.size) { if (b) b.remove(); document.body.style.paddingTop = ""; return; }
+    if (b) return;
+    b = el("div", { id: "speicher-warnung", role: "alert" },
+      el("span", { text: "Nicht gespeichert. Der Browser hat das Speichern abgelehnt. Was seitdem dazukam, ist nach dem Schließen weg." }),
+      el("button", { type: "button", text: "Nochmal speichern", onclick: () => { kurseSpeichern(); zeitraeumeSpeichern(); einstSpeichern(); entwurfSchreiben(); } }),
+      el("button", { type: "button", text: "Backup-Datei erstellen", onclick: () => backupSichern() }));
+    document.body.append(b);
+    document.body.style.paddingTop = b.offsetHeight + "px";
+  }
+  // Rückfrage mit mehreren Antworten. Liefert den Wert des gewählten Knopfs, bei Abbrechen oder Escape null
+  function fragen({ titel, text, knoepfe }) {
+    return new Promise((fertig) => {
+      const dlg = $("frage-dialog");
+      let wert = null;
+      $("frage-titel").textContent = titel;
+      const t = $("frage-text");
+      t.innerHTML = "";
+      (Array.isArray(text) ? text : [text]).forEach((x) => t.append(typeof x === "string" ? el("p", { text: x, stil: "margin:0 0 8px" }) : x));
+      const f = $("frage-knoepfe");
+      f.innerHTML = "";
+      f.append(el("button", { type: "button", klasse: "zweit rechts", text: "Abbrechen", onclick: () => dlg.close() }),
+        ...knoepfe.map((k) => el("button", { type: "button", klasse: k.klasse || "", text: k.text, onclick: () => { wert = k.wert; dlg.close(); } })));
+      dlg.onclose = () => fertig(wert);
+      dlg.showModal();
+      $("frage-titel").focus();
+    });
   }
   function klassischLaden(blob, dateiname) {
     const a = document.createElement("a");
@@ -2984,7 +3102,18 @@ if (typeof document !== "undefined") {
   }
   schluesselNachLaden(lesen(EINST_KEY));
   modus = schluesselArt;
-  const kurseSpeichern = () => { schreiben(KURSE_KEY, kurse); schreiben(KURSE_KEY + "-aktiv", aktiverKurs || null); };
+  // Je Kurs merken, wann sich zuletzt etwas geändert hat. Das zeigt die Rückfrage beim Laden einer Backup-Datei
+  const kursBild = new Map();
+  const bildVon = (k) => JSON.stringify({ ...k, geaendert: undefined });
+  const kursBilderMerken = () => { kursBild.clear(); kurse.forEach((k) => kursBild.set(k.id, bildVon(k))); };
+  kursBilderMerken();
+  const kurseSpeichern = () => {
+    const jetzt = new Date().toISOString();
+    kurse.forEach((k) => { const b = bildVon(k); if (kursBild.get(k.id) !== b) { if (kursBild.has(k.id) || !k.geaendert) k.geaendert = jetzt; kursBild.set(k.id, b); } });
+    schreiben(KURSE_KEY, kurse); schreiben(KURSE_KEY + "-aktiv", aktiverKurs || null);
+    standMerken();
+  };
+  let standTimer = 0;
   const kurs = () => kurse.find((k) => k.id === aktiverKurs) || null;
   const anzeige = (name) => nameAnzeigen(name, einst.namen);
   const SORTIERUNGEN = [["eingabe", "Reihenfolge im Kurs"], ["nachname", "Nachname"], ["vorname", "Vorname"], ["klasse", "Klasse, dann Nachname"], ["punkte-ab", "Punkte absteigend"], ["punkte-auf", "Punkte aufsteigend"]];
@@ -3004,7 +3133,11 @@ if (typeof document !== "undefined") {
   // Beim Wechsel von Kurs oder Art wird der alte Stand gemerkt und der neue hergestellt, so hat jede Arbeit ihren Notenspiegel
   const zustand = new Map();
   let zustandId = null;
-  const heuteDatum = () => new Date().toISOString().slice(0, 10);
+  // Heute in Ortszeit. In Weltzeit stünde kurz nach Mitternacht noch der Vortag da
+  const heuteDatum = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
+  // Welche gespeicherte Arbeit gerade in der Eingabe steht, je Kurs und Art. Damit lässt sie sich verschieben, wenn Titel oder Datum geändert werden
+  const geladen = new Map();
+  const geladenKey = (k, art = modus) => (art === "test" ? "t:" : "") + k.id;
   const kernPruefen = (x) => (x && typeof x === "object" && Array.isArray(x.noten) && x.noten.length && Number(x.gesamt) > 0 ? x : null);
   function zustandMerken() {
     if (zustandId) zustand.set(zustandId, { arbeit: $("arbeit").value, datum: $("datum").value, ungesichert, kern: KERN(einst) });
@@ -3032,12 +3165,15 @@ if (typeof document !== "undefined") {
       const pk = alsObjekt(punkte.get(id)), mk = alsObjekt(manuell.get(id));
       if (Object.keys(pk).length || Object.keys(mk).length) d.kurse[id] = { punkte: pk, manuell: mk };
     });
+    d.geladen = {};
+    geladen.forEach((aid, id) => { if (kursDa(id)) d.geladen[id] = aid; });
     schreiben(ENTWURF_KEY, d);
   }
   const entwurfMerken = () => { clearTimeout(entwurfTimer); entwurfTimer = setTimeout(entwurfSchreiben, 300); };
   function entwurfLaden() {
     const d = lesen(ENTWURF_KEY);
     if (!d || typeof d !== "object") return;
+    if (d.geladen && typeof d.geladen === "object") Object.entries(d.geladen).forEach(([id, aid]) => { if (kursDa(id) && typeof aid === "string") geladen.set(id, aid); });
     Object.entries(d.kurse || {}).forEach(([id, x]) => {
       if (!x || !kursDa(id)) return;
       punkte.set(id, new Map(Object.entries(x.punkte || {})));
@@ -3056,12 +3192,12 @@ if (typeof document !== "undefined") {
   }
   // Wörter je Art, damit Hinweise zu Arbeit oder Test passen
   const WORTE = {
-    arbeit: { titel: "Arbeit", platzhalter: "z. B. 2. Klassenarbeit", neu: "Neue Arbeit", gespeichert: "Gespeicherte Arbeiten",
+    arbeit: { titel: "Arbeit", platzhalter: "z. B. 2. Klassenarbeit", neu: "Neue Arbeit", alsNeu: "Als neue Arbeit speichern", gespeichert: "Gespeicherte Arbeiten",
       im: "Die Arbeit ist im Kurs gespeichert.", imErsetzt: "Die Arbeit ist im Kurs gespeichert, der vorherige Stand dieser Arbeit wurde ersetzt.",
       auch: "Die Arbeit ist außerdem im Kurs gespeichert.", auchErsetzt: "Die Arbeit ist außerdem im Kurs gespeichert, der vorherige Stand dieser Arbeit wurde ersetzt.",
       keineFruehere: "Noch keine frühere Arbeit im Kurs gespeichert. Das geht mit „Im Kurs speichern“ oder beim Word-Export.",
       nichtMehr: (n) => `${n} ${n === 1 ? "Person aus dieser Arbeit ist" : "Personen aus dieser Arbeit sind"} nicht mehr im Kurs.` },
-    test: { titel: "Test", platzhalter: "z. B. 1. Test", neu: "Neuer Test", gespeichert: "Gespeicherte Tests",
+    test: { titel: "Test", platzhalter: "z. B. 1. Test", neu: "Neuer Test", alsNeu: "Als neuen Test speichern", gespeichert: "Gespeicherte Tests",
       im: "Der Test ist im Kurs gespeichert.", imErsetzt: "Der Test ist im Kurs gespeichert, der vorherige Stand dieses Tests wurde ersetzt.",
       auch: "Der Test ist außerdem im Kurs gespeichert.", auchErsetzt: "Der Test ist außerdem im Kurs gespeichert, der vorherige Stand dieses Tests wurde ersetzt.",
       keineFruehere: "Noch kein früherer Test im Kurs gespeichert. Das geht mit „Im Kurs speichern“ oder beim Word-Export.",
@@ -3094,7 +3230,7 @@ if (typeof document !== "undefined") {
   themaKnopf();
 
   // ----- Eingabe -----
-  $("datum").value = new Date().toISOString().slice(0, 10);
+  $("datum").value = heuteDatum();
   $("gesamt-start").value = einst.gesamt;
 
   function kurswahlAufbauen() {
@@ -3165,7 +3301,8 @@ if (typeof document !== "undefined") {
         return;
       }
       punkteVon(k).clear(); manuellVon(k).clear();
-      $("arbeit").value = ""; $("datum").value = new Date().toISOString().slice(0, 10);
+      $("arbeit").value = ""; $("datum").value = heuteDatum();
+      geladen.delete(geladenKey(k));
       ungesichert = false;
       eintragAufbauen();
     });
@@ -3584,7 +3721,7 @@ if (typeof document !== "undefined") {
 
   // ----- Arbeiten im Kurs speichern -----
   // Eine Arbeit ist durch Kurs, Titel und Datum bestimmt. Gespeichert werden Punkte, Noten und der Notenspiegel von damals.
-  function arbeitSichern() {
+  function arbeitSichern(weise) {
     const k = kurs();
     if (!k || !ergebnis) return null;
     const e = ergebnisKlasse ? auswertungErstellen("") : ergebnis;
@@ -3594,20 +3731,36 @@ if (typeof document !== "undefined") {
       punkte: e.zeilen.map((z) => ({ id: z.id, name: z.name, klasse: z.klasse || "", punkte: bewertet(z) ? deG(z.punkte) : z.vermerk || "",
         note: bewertet(z) ? `${z.note + 1}${z.tendenz}` : z.noteManuell ? z.noteManuell.text : "" })),
     };
-    return inListeSpeichern(k, e.art, eintrag);
+    return inListeSpeichern(k, e.art, eintrag, weise);
   }
-  function inListeSpeichern(k, art, eintrag) {
-    const liste = listeVon(k, art);
-    const alt = liste.findIndex((a) => a.arbeit === eintrag.arbeit && a.datum === eintrag.datum);
+  // Ist eine gespeicherte Arbeit geladen und stehen jetzt ein anderer Titel oder ein anderes Datum da, entscheidet die Rückfrage:
+  // verschieben oder zusätzlich speichern. Liefert "" ohne Frage und null bei Abbrechen
+  async function speicherWeise(art, titel, datum) {
+    const k = kurs();
+    if (!k) return "";
+    const liste = listeVon(k, art), g = liste.find((a) => a.id === geladen.get(geladenKey(k, art)));
+    if (!g || liste.some((a) => a.arbeit === titel && a.datum === datum)) return "";
+    const w = worte(art);
+    return fragen({ titel: `${w.titel} verschieben?`,
+      text: [`Geladen ist „${arbeitTitel(g)}“. Jetzt steht dort „${arbeitTitel({ arbeit: titel, datum })}“.`,
+        `„Verschieben“ ändert Titel und Datum des gespeicherten Eintrags. „${w.alsNeu}“ lässt ihn stehen und legt einen zweiten an.`],
+      knoepfe: [{ text: w.alsNeu, wert: "neu", klasse: "zweit" }, { text: "Verschieben", wert: "verschieben" }] });
+  }
+  const VERSCHOBEN = " Titel und Datum sind geändert, eine Kopie ist nicht entstanden.";
+  function inListeSpeichern(k, art, eintrag, weise) {
+    const liste = listeVon(k, art), gk = geladenKey(k, art);
+    let alt = liste.findIndex((a) => a.arbeit === eintrag.arbeit && a.datum === eintrag.datum), verschoben = false;
+    if (alt < 0 && weise === "verschieben") { alt = liste.findIndex((a) => a.id === geladen.get(gk)); verschoben = alt >= 0; }
     if (alt >= 0) { eintrag.id = liste[alt].id; liste[alt] = eintrag; } else liste.push(eintrag);
+    geladen.set(gk, eintrag.id);
     liste.sort((a, b) => (a.datum || "").localeCompare(b.datum || ""));
     kurseSpeichern();
     ungesichert = false;
     entwurfMerken();
-    return alt >= 0 ? "aktualisiert" : "gespeichert";
+    return verschoben ? "verschoben" : alt >= 0 ? "aktualisiert" : "gespeichert";
   }
   // Speichern direkt aus der Eingabe, auch unfertig: was fehlt, bleibt leer, ungültige Eingaben bleiben so stehen, wie sie getippt sind
-  function eingabeSichern() {
+  function eingabeSichern(weise) {
     const k = kurs();
     if (!k || !k.schueler.length) return null;
     const ns = notenspiegel(einst), r = ns.fehler.length ? null : berechne([0], ns.noten, ns.maxPunkte), letzte = ns.noten.length - 1;
@@ -3632,7 +3785,7 @@ if (typeof document !== "undefined") {
       einst: { noten: kopie(einst.noten), gesamt: einst.gesamt, rundung: einst.rundung, tendenzen: kopie(einst.tendenzen) },
       punkte: liste,
     };
-    return { stand: inListeSpeichern(k, modus, eintrag), ungueltig, ohneNoten: !r };
+    return { stand: inListeSpeichern(k, modus, eintrag, weise), ungueltig, ohneNoten: !r };
   }
   const arbeitTitel = (a) => [a.arbeit || "Ohne Titel", datumDE(a.datum)].filter(Boolean).join(" · ");
   function arbeitLaden(k, a) {
@@ -3640,6 +3793,7 @@ if (typeof document !== "undefined") {
     $("gesamt-start").value = einst.gesamt;
     $("arbeit").value = a.arbeit || "";
     if (a.datum) $("datum").value = a.datum;
+    geladen.set(geladenKey(k), a.id);
     const werte = punkteVon(k);
     werte.clear();
     const man = manuellVon(k);
@@ -3691,27 +3845,32 @@ if (typeof document !== "undefined") {
       if (!wahl.value) return;
       if (stufe === 0) { stufe = 1; loeschen.className = "gefahr"; loeschen.textContent = "Wirklich löschen?"; setTimeout(() => { stufe = 0; loeschen.className = "zweit"; loeschen.textContent = "Löschen"; }, 4000); return; }
       k[feld] = k[feld].filter((a) => a.id !== wahl.value);
+      if (geladen.get(geladenKey(k)) === wahl.value) geladen.delete(geladenKey(k));
       kurseSpeichern();
       eintragAufbauen();
     });
     return [el("label", { klasse: "feld", stil: "flex:1 1 260px" }, `${worte().gespeichert} (${liste.length})`, wahl), trotzdem, loeschen];
   }
 
-  $("eingabe-speichern").addEventListener("click", () => {
-    const x = eingabeSichern();
+  $("eingabe-speichern").addEventListener("click", async () => {
+    const weise = await speicherWeise(modus, $("arbeit").value.trim(), $("datum").value);
+    if (weise === null) return;
+    const x = eingabeSichern(weise);
     if (!x) return;
     const w = worte();
-    const teile = [x.stand === "aktualisiert" ? w.imErsetzt : w.im];
+    const teile = [x.stand === "aktualisiert" ? w.imErsetzt : x.stand === "verschoben" ? w.im + VERSCHOBEN : w.im];
     if (x.ohneNoten) teile.push("Im Notenspiegel stimmt etwas nicht, deshalb sind nur die Punkte gespeichert.");
     if (x.ungueltig) teile.push(`${x.ungueltig} ${x.ungueltig === 1 ? "ungültige Eingabe ist" : "ungültige Eingaben sind"} so gespeichert, wie ${x.ungueltig === 1 ? "sie dasteht" : "sie dastehen"}.`);
     teile.push(`Weitermachen geht später über „${w.gespeichert}“.`);
     eintragAufbauen();
     $("speicher-status").textContent = teile.join(" ");
   });
-  $("speichern").addEventListener("click", () => {
-    const r = arbeitSichern();
+  $("speichern").addEventListener("click", async () => {
+    const weise = ergebnis ? await speicherWeise(ergebnis.art, ergebnis.arbeit, ergebnis.datum) : "";
+    if (weise === null) return;
+    const r = arbeitSichern(weise);
     $("hinweis").classList.remove("fehler");
-    $("hinweis").textContent = r === "aktualisiert" ? worte(ergebnis.art).imErsetzt : r ? worte(ergebnis.art).im : "";
+    $("hinweis").textContent = r === "aktualisiert" ? worte(ergebnis.art).imErsetzt : r === "verschoben" ? worte(ergebnis.art).im + VERSCHOBEN : r ? worte(ergebnis.art).im : "";
   });
 
   // ----- Word-Export -----
@@ -3719,6 +3878,8 @@ if (typeof document !== "undefined") {
     const e = ergebnis, w = einst.word;
     $("hinweis").textContent = "";
     $("hinweis").classList.remove("fehler");
+    const weise = await speicherWeise(e.art, e.arbeit, e.datum);
+    if (weise === null) return;
     try {
       const st = statistik(e, einst.tendenzen);
       const label = "Notenliste";
@@ -3735,8 +3896,8 @@ if (typeof document !== "undefined") {
         ...(w.statistik ? zusatz(e, st) : {}),
         meta: { kurs: e.kursName, art: e.art, arbeit: e.arbeit, datum: e.datum, einst: { noten: einst.noten, gesamt: einst.gesamt, rundung: einst.rundung, tendenzen: einst.tendenzen } },
       });
-      const gesichert = arbeitSichern();
-      $("hinweis").textContent = gesichert === "aktualisiert" ? worte(e.art).auchErsetzt : worte(e.art).auch;
+      const gesichert = arbeitSichern(weise);
+      $("hinweis").textContent = gesichert === "aktualisiert" ? worte(e.art).auchErsetzt : gesichert === "verschoben" ? worte(e.art).auch + VERSCHOBEN : worte(e.art).auch;
       herunterladen(blob, name);
     } catch (err) {
       $("hinweis").textContent = "Der Word-Export hat nicht geklappt: " + err.message;
@@ -3750,6 +3911,7 @@ if (typeof document !== "undefined") {
   function kurseOeffnen() {
     bearbeitet = aktiverKurs || (kurse[0] && kurse[0].id) || null;
     kursEditorAufbauen();
+    staendeAufbauen();
     if (!kursDialog.open) kursDialog.showModal();
   }
   function kursNeu() {
@@ -3890,9 +4052,17 @@ if (typeof document !== "undefined") {
       const weg = el("button", { type: "button", title: "Name entfernen", "aria-label": "Name entfernen", text: "✕", disabled: neu });
       const nrZelle = el("td", { klasse: "nr", text: neu ? "" : String(idx + 1) });
       if (neu) weg.style.visibility = "hidden";
+      let wegStufe = 0;
       weg.addEventListener("click", () => {
         if (!s) return;
+        if (wegStufe === 0) {
+          wegStufe = 1; weg.textContent = "Entfernen?"; weg.classList.add("gefahr");
+          setTimeout(() => { wegStufe = 0; weg.textContent = "✕"; weg.classList.remove("gefahr"); }, 4000);
+          return;
+        }
+        // Nur ausblenden: Mitarbeit, Abgaben und Berichtigungen hängen an der Kennung und bleiben für „Wiederherstellen“ erhalten
         k.schueler = k.schueler.filter((x) => x !== s);
+        k.entfernt = [...(Array.isArray(k.entfernt) ? k.entfernt : []), { id: s.id, name: s.name, klasse: s.klasse || "", am: heuteDatum() }];
         punkte.has(k.id) && punkte.get(k.id).delete(s.id);
         if (fotos.has(s.id)) fotosSchreiben([[s.id, null]]).catch(() => {});
         kurseSpeichern(); kursEditorAufbauen();
@@ -3903,6 +4073,29 @@ if (typeof document !== "undefined") {
     tbody.append(zeileBauen(null, k.schueler.length));
     ed.append(klassenListe, el("table", { klasse: "kurs-tabelle" },
       el("thead", {}, el("tr", {}, el("th", { text: "Nr." }), el("th", { text: "Name" }), el("th", { text: "Klasse" }), el("th"))), tbody));
+    const entfernt = (Array.isArray(k.entfernt) ? k.entfernt : []).filter((x) => x && x.id && x.name);
+    if (entfernt.length) {
+      ed.append(el("div", { klasse: "abschnitt-titel", text: `Entfernt (${entfernt.length})` }),
+        el("p", { klasse: "hint", text: "Entfernte Personen behalten Mitarbeit, Abgaben und Berichtigungen. „Wiederherstellen“ setzt sie zurück in den Kurs. „Endgültig löschen“ löscht diese Einträge, in gespeicherten Arbeiten und Tests bleibt die Person stehen." }),
+        el("div", { klasse: "entfernt-liste" }, entfernt.map((x) => el("div", {},
+          el("span", { text: [x.name, x.klasse, x.am ? `entfernt am ${datumDE(x.am)}` : ""].filter(Boolean).join(" · ") }),
+          el("button", { type: "button", klasse: "zweit", text: "Wiederherstellen", onclick: () => {
+            k.entfernt = k.entfernt.filter((y) => y !== x);
+            k.schueler.push({ id: x.id, name: x.name, klasse: x.klasse || "" });
+            kurseSpeichern(); kursEditorAufbauen();
+          } }),
+          loeschKnopf("Endgültig löschen", "Wirklich löschen?", () => {
+            k.entfernt = k.entfernt.filter((y) => y !== x);
+            (Array.isArray(k.mitarbeit) ? k.mitarbeit : []).forEach((m) => { if (m && m.werte) delete m.werte[x.id]; });
+            k.mitarbeit = (Array.isArray(k.mitarbeit) ? k.mitarbeit : []).filter((m) => m && m.werte && Object.keys(m.werte).length);
+            (Array.isArray(k.mappe) ? k.mappe : []).forEach((t) => { if (t && t.noten) delete t.noten[x.id]; });
+            (Array.isArray(k.berichtigung) ? k.berichtigung : []).forEach((t) => { if (t && t.ab) delete t.ab[x.id]; });
+            Object.values(k.zeitraum && typeof k.zeitraum === "object" ? k.zeitraum : {}).forEach((e) => {
+              ["mitarbeit", "note", "kommentar"].forEach((f) => { if (e && e[f] && typeof e[f] === "object") delete e[f][x.id]; });
+            });
+            kurseSpeichern(); kursEditorAufbauen();
+          })))));
+    }
   }
   $("kurse-oeffnen").addEventListener("click", kurseOeffnen);
 
@@ -4056,6 +4249,75 @@ if (typeof document !== "undefined") {
   $("kurse-fertig").addEventListener("click", () => kursDialog.close());
   kursDialog.addEventListener("close", kurseSchliessen);
 
+  // ----- Stände auf diesem Gerät: Das Tool legt selbst an jedem Tag einen Stand ab und behält die letzten 7, dazu den Stand beim letzten Öffnen
+  // und den vor dem letzten Wiederherstellen. Das hilft bei Bedienfehlern. Geht das Gerät verloren, hilft nur die Backup-Datei -----
+  const STAND_DB = "notenauswertung-staende";
+  function standDb() {
+    return new Promise((ok, nein) => {
+      const r = indexedDB.open(STAND_DB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("tage");
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => nein(r.error);
+    });
+  }
+  function standMerken() { clearTimeout(standTimer); standTimer = setTimeout(() => { standTimer = 0; standSchreiben().catch(() => {}); }, 3000); }
+  // key: das Datum des Tages, "offen" für den Stand beim Öffnen oder "vor" für den Stand vor dem Wiederherstellen
+  async function standSchreiben(key = heuteDatum()) {
+    if (nichtsMehrSchreiben || !kurse.length) return;
+    const wert = { zeit: new Date().toISOString(), daten: JSON.stringify({ kurse, zeitraeume: zr }) };
+    const db = await standDb();
+    await new Promise((ok, nein) => {
+      const tx = db.transaction("tage", "readwrite"), st = tx.objectStore("tage");
+      st.put(wert, key);
+      const rq = st.getAllKeys();
+      rq.onsuccess = () => rq.result.filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)).sort().slice(0, -7).forEach((x) => st.delete(x));
+      tx.oncomplete = ok; tx.onerror = () => nein(tx.error);
+    });
+    db.close();
+  }
+  async function staendeLesen() {
+    const db = await standDb(), liste = [];
+    await new Promise((ok, nein) => {
+      const rq = db.transaction("tage").objectStore("tage").openCursor();
+      rq.onsuccess = () => { const c = rq.result; if (c) { liste.push({ key: c.key, zeit: c.value.zeit, daten: c.value.daten }); c.continue(); } else ok(); };
+      rq.onerror = () => nein(rq.error);
+    });
+    db.close();
+    return liste;
+  }
+  async function staendeAufbauen() {
+    const box = $("staende");
+    box.innerHTML = "";
+    let liste = [];
+    try { liste = await staendeLesen(); } catch (e) { return; }
+    if (!liste.length) return;
+    const zeit = (iso) => new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+    const name = (x) => (x.key === "offen" ? `Stand beim letzten Öffnen (${zeit(x.zeit)})` : x.key === "vor" ? `Stand vor dem letzten Wiederherstellen (${zeit(x.zeit)})` : `Stand vom ${datumDE(x.key)}, zuletzt ${zeit(x.zeit).split(", ").pop()}`);
+    const rang = (x) => (x.key === "offen" ? "1" : x.key === "vor" ? "0" : "2" + x.key);
+    liste.sort((a, b) => rang(b).localeCompare(rang(a)));
+    const wahl = el("select", { "aria-label": "Stand auf diesem Gerät" });
+    liste.forEach((x, i) => wahl.append(el("option", { value: String(i), text: name(x) })));
+    const status = el("span", { klasse: "status", stil: "margin:0" });
+    const knopf = loeschKnopf("Diesen Stand wiederherstellen", "Wirklich? Der jetzige Stand wird ersetzt", async () => {
+      try {
+        const d = JSON.parse(liste[+wahl.value].daten);
+        if (!d || !Array.isArray(d.kurse)) throw new Error("leer");
+        await standSchreiben("vor");
+        kurse = d.kurse;
+        if (d.zeitraeume && Array.isArray(d.zeitraeume.liste)) { zr.liste = d.zeitraeume.liste; zr.aktiv = d.zeitraeume.aktiv || null; }
+        zeitraeume();
+        if (!kurse.some((k) => k.id === aktiverKurs)) aktiverKurs = kurse[0] ? kurse[0].id : null;
+        if (!kurse.some((k) => k.id === bearbeitet)) bearbeitet = aktiverKurs;
+        zeitraeumeSpeichern(); kurseSpeichern();
+        kurswahlAufbauen(); kursEditorAufbauen(); bereichZeigen(aktiverBereich);
+        await staendeAufbauen();
+        $("kurs-status").textContent = "Stand wiederhergestellt.";
+      } catch (e) { status.textContent = "Der Stand ließ sich nicht laden."; }
+    });
+    box.append(el("div", { klasse: "abschnitt-titel", text: "Stände auf diesem Gerät" }),
+      el("p", { klasse: "hint", text: "Das Tool legt an jedem Tag selbst einen Stand auf diesem Gerät ab und behält die letzten 7. Das hilft, wenn etwas versehentlich gelöscht oder überschrieben wurde. Geht das Gerät verloren, hilft nur die Backup-Datei." }),
+      el("div", { klasse: "reihe" }, el("label", { klasse: "feld", stil: "flex:1 1 280px" }, "Stand", wahl), knopf, status));
+  }
   const BACKUP_KEY = "notenauswertung-backup-zuletzt";
   // ----- Verschlüsselung der Backup-Datei: AES-256-GCM, Schlüssel aus dem Passwort mit PBKDF2 und SHA-256 -----
   const nachB64 = (buf) => { const u = new Uint8Array(buf); let t = ""; for (let i = 0; i < u.length; i += 0x8000) t += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(t); };
@@ -4132,7 +4394,7 @@ if (typeof document !== "undefined") {
       const daten = { programm: "Notenauswertung", version: 3, gesichert: new Date().toISOString(), kurse, zeitraeume: zr, einstellungen: einst };
       const inhalt = await verschluesseln(JSON.stringify(daten), pw);
       const ok = await herunterladen(new Blob([JSON.stringify(inhalt)], { type: "application/json" }),
-        `Notenauswertung_Backup_${new Date().toISOString().slice(0, 10)}.json`);
+        `Notenauswertung_Backup_${heuteDatum()}.json`);
       if (!ok) { $("kurs-status").textContent = ""; return; }
       schreiben(BACKUP_KEY, new Date().toISOString());
       $("kurs-status").textContent = "Verschlüsselte Backup-Datei erstellt.";
@@ -4148,7 +4410,7 @@ if (typeof document !== "undefined") {
     const tage = Number.isFinite(zeit) ? Math.floor((Date.now() - zeit) / 864e5) : null;
     $("backup-stand").textContent = tage != null ? `Letzte Backup-Datei: ${new Date(zeit).toLocaleDateString("de-DE")}` : "Noch keine Backup-Datei";
     const box = $("backup-hinweis");
-    box.hidden = !kurse.some((k) => !k.beispiel && k.schueler.length) || (tage != null && tage < 30);
+    box.hidden = !kurse.some((k) => !k.beispiel && k.schueler.length) || (tage != null && tage < 7);
     box.innerHTML = "";
     if (!box.hidden) box.append(
       el("p", { text: tage != null
@@ -4158,8 +4420,29 @@ if (typeof document !== "undefined") {
   }
   $("backup-sichern").addEventListener("click", backupSichern);
   $("backup-laden").addEventListener("click", () => $("backup-datei").click());
-  function backupEinlesen(daten) {
+  // Vor dem Laden zeigen, welche Kurse es hier schon gibt und wie alt Datei und Kurs sind. Liefert die Meldung oder null bei Abbrechen
+  async function backupLaden(daten) {
     if (!daten || !Array.isArray(daten.kurse)) throw new Error("keine Kurse in der Datei");
+    const zeit = (iso) => { const t = Date.parse(iso || ""); return Number.isFinite(t) ? new Date(t).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "unbekannt"; };
+    const da = daten.kurse.filter((k) => k && kurse.some((x) => x.id === k.id));
+    let weise = "ersetzen";
+    if (da.length) {
+      const dateiZeit = Date.parse(daten.gesichert || "");
+      weise = await fragen({ titel: "Backup-Datei laden",
+        text: [`Die Backup-Datei ist vom ${zeit(daten.gesichert)}. ${da.length === 1 ? "Ein Kurs daraus ist" : `${da.length} Kurse daraus sind`} hier schon vorhanden:`,
+          el("ul", { stil: "margin:0 0 10px;padding-left:20px" }, da.map((k) => {
+            const hier = kurse.find((x) => x.id === k.id), t = Date.parse(hier.geaendert || "");
+            return el("li", { text: `${hier.name || "Ohne Namen"}: hier zuletzt geändert ${zeit(hier.geaendert)}` + (Number.isFinite(t) && Number.isFinite(dateiZeit) && t > dateiZeit ? ", also nach der Datei" : "") });
+          })),
+          "„Ersetzen“ überschreibt diese Kurse mit dem Stand aus der Datei. „Als Kopie laden“ lässt sie stehen und legt die Kurse aus der Datei daneben."],
+        knoepfe: [{ text: "Als Kopie laden", wert: "kopie", klasse: "zweit" }, { text: "Ersetzen", wert: "ersetzen", klasse: "gefahr" }] });
+      if (weise === null) return null;
+    }
+    return backupEinlesen(daten, weise);
+  }
+  function backupEinlesen(daten, weise = "ersetzen") {
+    if (!daten || !Array.isArray(daten.kurse)) throw new Error("keine Kurse in der Datei");
+    const alsKopie = weise === "kopie";
     const arbeitLesen = (a) => ({
       id: String(a.id || neueId()), arbeit: String(a.arbeit || ""), datum: String(a.datum || ""), gesichert: String(a.gesichert || ""),
       einst: a.einst && typeof a.einst === "object" ? a.einst : null,
@@ -4174,7 +4457,10 @@ if (typeof document !== "undefined") {
       schueler: k.schueler.filter((s) => s && s.name).map((s) => ({ id: String(s.id || neueId()), name: String(s.name), klasse: String(s.klasse || "") })),
       mitarbeit: (Array.isArray(k.mitarbeit) ? k.mitarbeit : []).filter((m) => m && /^\d{4}-\d{2}-\d{2}$/.test(m.datum || "")).map((m) => ({
         datum: m.datum, werte: Object.fromEntries(Object.entries(m.werte && typeof m.werte === "object" ? m.werte : {}).filter(([, v]) => MARKEN.includes(v) || v === FEHLT)),
+        ...(Number.isInteger(m.nr) && m.nr > 1 ? { nr: m.nr } : {}),
       })),
+      ...(Array.isArray(k.entfernt) ? { entfernt: k.entfernt.filter((x) => x && x.id && x.name).map((x) => ({ id: String(x.id), name: String(x.name), klasse: String(x.klasse || ""), am: String(x.am || "") })) } : {}),
+      ...(typeof k.geaendert === "string" ? { geaendert: k.geaendert } : {}),
       tests: (Array.isArray(k.tests) ? k.tests : []).filter((t) => t && typeof t === "object").map((t) => (Array.isArray(t.punkte) ? arbeitLesen(t) : listeLesen([t])[0])),
       mappe: listeLesen(k.mappe),
       berichtigung: (Array.isArray(k.berichtigung) ? k.berichtigung : []).filter((t) => t && typeof t === "object").map((t) => ({
@@ -4187,8 +4473,10 @@ if (typeof document !== "undefined") {
       arbeiten: (Array.isArray(k.arbeiten) ? k.arbeiten : []).filter((a) => a && Array.isArray(a.punkte)).map(arbeitLesen),
     }));
     const vorhanden = new Set(kurse.map((k) => k.id));
+    // Als Kopie: Kurse, die es hier schon gibt, kommen mit neuer Kennung daneben. Zeiträume und Einstellungen von hier bleiben, wie sie sind
+    if (alsKopie) geladen.forEach((k) => { if (vorhanden.has(k.id)) { k.id = neueId(); k.name = `${k.name || "Ohne Namen"} (Backup ${datumDE(String(daten.gesichert || "").slice(0, 10)) || "Datei"})`; } });
     geladen.forEach((k) => { if (vorhanden.has(k.id)) kurse = kurse.map((x) => (x.id === k.id ? k : x)); else kurse.push(k); });
-    if (daten.einstellungen) {
+    if (daten.einstellungen && !alsKopie) {
       einst = zusammenfuehren(STANDARD_EINST, daten.einstellungen);
       if (einst.sortierung === "name") einst.sortierung = "nachname";
       schluesselNachLaden(daten.einstellungen);
@@ -4203,11 +4491,12 @@ if (typeof document !== "undefined") {
     }
     if (daten.zeitraeume && Array.isArray(daten.zeitraeume.liste)) {
       daten.zeitraeume.liste.filter((Z) => Z && typeof Z === "object" && Z.id).forEach((Z) => {
-        const neu = { id: String(Z.id), titel: String(Z.titel || ""), von: String(Z.von || ""), bis: String(Z.bis || ""), schluessel: schluesselPruefen(Z.schluessel), berichtigung: berichtigungProzent(Z), rundung: rundungPruefen(Z.rundung) };
+        const neu = { id: String(Z.id), titel: String(Z.titel || ""), von: String(Z.von || ""), bis: String(Z.bis || ""), schluessel: schluesselPruefen(Z.schluessel), berichtigung: berichtigungProzent(Z), rundung: rundungPruefen(Z.rundung),
+          ...(Array.isArray(Z.mittelAus) ? { mittelAus: Z.mittelAus.filter((id) => typeof id === "string"), mittelArt: Z.mittelArt === "werte" ? "werte" : "noten" } : {}) };
         const i = zr.liste.findIndex((x) => x.id === neu.id);
-        if (i >= 0) zr.liste[i] = neu; else zr.liste.push(neu);
+        if (i < 0) zr.liste.push(neu); else if (!alsKopie) zr.liste[i] = neu;
       });
-      if (zr.liste.some((x) => x.id === daten.zeitraeume.aktiv)) zr.aktiv = daten.zeitraeume.aktiv;
+      if (!alsKopie && zr.liste.some((x) => x.id === daten.zeitraeume.aktiv)) zr.aktiv = daten.zeitraeume.aktiv;
     }
     datenAnpassen();
     zeitraeumeSpeichern();
@@ -4221,7 +4510,9 @@ if (typeof document !== "undefined") {
     try {
       const daten = await backupOeffnen(JSON.parse(await datei.text()));
       if (!daten) return;
-      $("kurs-status").textContent = backupEinlesen(daten);
+      const meldung = await backupLaden(daten);
+      if (meldung == null) return;
+      $("kurs-status").textContent = meldung;
       kursEditorAufbauen();
     } catch (err) {
       $("kurs-status").textContent = "Die Datei ließ sich nicht laden: " + err.message;
@@ -4265,7 +4556,8 @@ if (typeof document !== "undefined") {
         if (!r.backup) { $("import-status").textContent = ""; return; }
       }
       if (r.backup) {
-        const meldung = backupEinlesen(r.backup);
+        const meldung = await backupLaden(r.backup);
+        if (meldung == null) { $("import-status").textContent = ""; return; }
         importDialog.close();
         nachAenderung(meldung);
         return;
@@ -4726,7 +5018,7 @@ if (typeof document !== "undefined") {
     return { von: `${y}-08-01`, bis: `${y + 1}-01-31` };
   }
   const zr = (() => { const d = lesen(ZEITRAUM_KEY); return d && Array.isArray(d.liste) ? { liste: d.liste, aktiv: d.aktiv || null } : { liste: [], aktiv: null }; })();
-  const zeitraeumeSpeichern = () => schreiben(ZEITRAUM_KEY, zr);
+  const zeitraeumeSpeichern = () => { standMerken(); return schreiben(ZEITRAUM_KEY, zr); };
   function schluesselPruefen(x) {
     const r = {};
     BEREICHE.forEach((b) => { const w = x && typeof x === "object" ? Number(x[b.id]) : NaN; r[b.id] = Number.isFinite(w) && w >= 0 ? w : STANDARD_SCHLUESSEL[b.id]; });
@@ -4749,10 +5041,14 @@ if (typeof document !== "undefined") {
       Z.schluessel = schluesselPruefen(Z.schluessel);
       Z.berichtigung = berichtigungProzent(Z);
       Z.rundung = rundungPruefen(Z.rundung && typeof Z.rundung === "object" ? Z.rundung : rundungAusEinst());
+      if (Array.isArray(Z.mittelAus)) { Z.mittelAus = Z.mittelAus.filter((id) => typeof id === "string"); Z.mittelArt = Z.mittelArt === "werte" ? "werte" : "noten"; }
     });
+    // Ein „Mittel aus“ trägt von und bis seiner Teile mit, damit es überall wie ein gewöhnlicher Zeitraum einsortiert wird
+    zr.liste.forEach((Z) => { if (Array.isArray(Z.mittelAus)) Object.assign(Z, zeitraumSpanne(Z, zr.liste)); });
     if (!zr.liste.some((Z) => Z.id === zr.aktiv)) zr.aktiv = zr.liste[0].id;
     return zr.liste;
   }
+  const spanne = (Z) => zeitraumSpanne(Z, zr.liste);
   const aktiverZeitraum = () => zeitraeume().find((Z) => Z.id === zr.aktiv);
   // Eigene Noten eines Kurses in einem Zeitraum: Mitarbeit und Endnote, wo du vom Vorschlag abweichst
   function eigeneVon(k, Z) {
@@ -4769,7 +5065,7 @@ if (typeof document !== "undefined") {
     const t = kernVon("arbeit").tendenzen;
     return { wert: { plus: w(L.plus, 1), o: w(L.o, 3), minus: w(L.minus, 5) }, mitTendenz: !!t.an, endSechs: !!t.sechs };
   }
-  const berechnen = (k, Z) => zeitraumBerechnen(k, Z, eigeneVon(k, Z), rechenOptionen());
+  const berechnen = (k, Z) => kursBerechnen(k, Z, zr.liste, (T) => eigeneVon(k, T), rechenOptionen());
   // Auswahl des Zeitraums, in jedem Bereich gleich
   function zeitraumFeld(nachWechsel) {
     const s = el("select");
@@ -4819,6 +5115,9 @@ if (typeof document !== "undefined") {
 
   // ----- Mitarbeit pro Stunde: +, o oder −, sofort gespeichert -----
   let mitarbeitDatum = heuteISO();
+  // An einem Tag kann es mehrere Stunden geben. Die erste hat keine Nummer, weitere tragen nr 2, 3 und so weiter
+  let mitarbeitNr = 1;
+  const stundenNr = (m) => (m && Number.isInteger(m.nr) && m.nr > 1 ? m.nr : 1);
   const MITARBEIT_ANSICHT_KEY = "notenauswertung-mitarbeit";
   let mitarbeitAnsicht = lesen(MITARBEIT_ANSICHT_KEY) === "statistik" ? "statistik" : "stunde";
   function mitarbeitAufbauen() {
@@ -4828,7 +5127,7 @@ if (typeof document !== "undefined") {
     const statistik = mitarbeitAnsicht === "statistik";
     const datumIn = el("input", { type: "date" });
     datumIn.value = mitarbeitDatum;
-    datumIn.addEventListener("change", () => { if (datumIn.value) { mitarbeitDatum = datumIn.value; mitarbeitAufbauen(); } });
+    datumIn.addEventListener("change", () => { if (datumIn.value) { mitarbeitDatum = datumIn.value; mitarbeitNr = 1; mitarbeitAufbauen(); } });
     // Klasse für Statistik und Word-Export, dieselbe Wahl wie in der Übersicht
     const kursKlassen = klassenVon(k);
     if (k && !kursKlassen.includes(uebersichtKlasse[k.id])) delete uebersichtKlasse[k.id];
@@ -4849,25 +5148,37 @@ if (typeof document !== "undefined") {
     p.append(el("div", { klasse: "reiter klein", role: "tablist" }, reiterKnopf("stunde", "Stunde"), reiterKnopf("statistik", "Statistik")));
     if (statistik) { mitarbeitStatistik(p, k, kursKlassen); return; }
     const Z = aktiverZeitraum(), noten = notenspiegel(einst).noten;
-    const stunde = () => k.mitarbeit.find((m) => m.datum === mitarbeitDatum);
+    const stunde = () => k.mitarbeit.find((m) => m.datum === mitarbeitDatum && stundenNr(m) === mitarbeitNr);
     const loeschen = loeschKnopf("Diese Stunde löschen", "Wirklich löschen?", () => {
-      k.mitarbeit = k.mitarbeit.filter((m) => m.datum !== mitarbeitDatum);
+      const st = stunde();
+      k.mitarbeit = k.mitarbeit.filter((m) => m !== st);
+      mitarbeitNr = 1;
       kurseSpeichern();
       mitarbeitAufbauen();
     });
+    const sp = spanne(Z), imZeitraum = (t) => (!sp.von || t >= sp.von) && (!sp.bis || t <= sp.bis);
+    const weitere = el("button", { type: "button", klasse: "leise", text: "Weitere Stunde am selben Tag", onclick: () => {
+      mitarbeitNr = Math.max(...k.mitarbeit.filter((m) => m.datum === mitarbeitDatum).map(stundenNr), 1) + 1;
+      mitarbeitAufbauen();
+    } });
     const stundenZeile = el("div", { klasse: "stunden" });
     const info = el("p", { klasse: "hint", stil: "margin:10px 0 0;font-size:13px" });
     const stundenZeigen = () => {
-      const daten = k.mitarbeit.map((m) => m.datum).sort();
+      // Nur die Stunden des gewählten Zeitraums, sonst wird die Leiste übers Jahr endlos
+      const daten = k.mitarbeit.filter((m) => imZeitraum(m.datum)).sort((a, b) => a.datum.localeCompare(b.datum) || stundenNr(a) - stundenNr(b));
+      const mehrfach = (t) => k.mitarbeit.filter((m) => m.datum === t).length > 1;
       stundenZeile.innerHTML = "";
       stundenZeile.append(daten.length ? `Erfasste Stunden (${daten.length}):` : "Noch keine Stunde erfasst.",
-        ...daten.map((d) => el("button", { type: "button", klasse: "zweit" + (d === mitarbeitDatum ? " an" : ""), text: datumKurz(d), title: datumDE(d),
-          onclick: () => { mitarbeitDatum = d; mitarbeitAufbauen(); } })));
-      if (mitarbeitDatum !== heuteISO()) stundenZeile.append(el("button", { type: "button", klasse: "leise", text: "Zu heute", onclick: () => { mitarbeitDatum = heuteISO(); mitarbeitAufbauen(); } }));
+        ...daten.map((m) => el("button", { type: "button", klasse: "zweit" + (m.datum === mitarbeitDatum && stundenNr(m) === mitarbeitNr ? " an" : ""),
+          text: datumKurz(m.datum) + (mehrfach(m.datum) ? ` (${stundenNr(m)})` : ""), title: datumDE(m.datum),
+          onclick: () => { mitarbeitDatum = m.datum; mitarbeitNr = stundenNr(m); mitarbeitAufbauen(); } })));
+      if (mitarbeitDatum !== heuteISO() || mitarbeitNr !== 1) stundenZeile.append(el("button", { type: "button", klasse: "leise", text: "Zu heute", onclick: () => { mitarbeitDatum = heuteISO(); mitarbeitNr = 1; mitarbeitAufbauen(); } }));
+      if (stunde()) stundenZeile.append(weitere);
       const st = stunde(), z = { "+": 0, o: 0, "−": 0, [FEHLT]: 0 };
       if (st) Object.values(st.werte).forEach((v) => { if (v in z) z[v]++; });
       const ohne = Math.max(0, k.schueler.length - z["+"] - z.o - z["−"] - z[FEHLT]);
-      info.textContent = `Stunde am ${datumDE(mitarbeitDatum)}: ${z["+"]} mal +, ${z.o} mal o, ${z["−"]} mal −, ${z[FEHLT]} ${z[FEHLT] === 1 ? "fehlt" : "fehlen"}, ${ohne} ohne Zeichen. ` +
+      info.textContent = `${mitarbeitNr > 1 ? `${mitarbeitNr}. Stunde` : "Stunde"} am ${datumDE(mitarbeitDatum)}: ${z["+"]} mal +, ${z.o} mal o, ${z["−"]} mal −, ${z[FEHLT]} ${z[FEHLT] === 1 ? "fehlt" : "fehlen"}, ${ohne} ohne Zeichen. ` +
+        (imZeitraum(mitarbeitDatum) ? "" : `Das Datum liegt außerhalb von „${Z.titel || "Ohne Titel"}“, dort zählt die Stunde nicht. `) +
         "Tippen setzt das Zeichen, nochmal tippen nimmt es zurück. Wer fehlt, zählt in dieser Stunde nicht für die Mitarbeitsnote. Alles wird sofort gespeichert.";
       loeschen.hidden = !st;
     };
@@ -4900,7 +5211,7 @@ if (typeof document !== "undefined") {
       };
       knoepfe.forEach((b, i) => b.addEventListener("click", () => {
         let st = stunde();
-        if (!st) { st = { datum: mitarbeitDatum, werte: {} }; k.mitarbeit.push(st); }
+        if (!st) { st = { datum: mitarbeitDatum, werte: {}, ...(mitarbeitNr > 1 ? { nr: mitarbeitNr } : {}) }; k.mitarbeit.push(st); }
         if (st.werte[s.id] === werteKnopf[i]) delete st.werte[s.id]; else st.werte[s.id] = werteKnopf[i];
         if (!Object.keys(st.werte).length) k.mitarbeit = k.mitarbeit.filter((m) => m !== st);
         kurseSpeichern();
@@ -5201,6 +5512,8 @@ if (typeof document !== "undefined") {
     return w.sort(vgl).map((x) => x.z);
   }
   // Spalten für Word und zum Kopieren: Arbeiten, Tests und Mappe nur, wenn dort im Zeitraum Noten stehen
+  // Beim Mittel aus Zeiträumen: die Noten oder Werte der Teile einer Person, in der Reihenfolge der Teile
+  const mittelText = (D, z) => (z.mittelTeile || []).map((t) => (D.mittel.art === "werte" ? komma2(t.wert) : t.note)).join(", ");
   function ausgabeSpalten(D, trenner) {
     const liste = (l) => l.map((n) => n || "–").join(trenner);
     return [
@@ -5211,6 +5524,7 @@ if (typeof document !== "undefined") {
       ...(D.aktiv.mappe ? [{ titel: "Abgabe", wert: (z) => liste(z.mpp) }] : []),
       ...(D.aktiv.mitarbeit ? [{ titel: "Mitarbeit", wert: (z) => z.mitarbeit }] : []),
       ...(D.berichtigungen.length ? [{ titel: "Berichtigung", wert: (z) => `${z.berAb} von ${D.berichtigungen.length}` }] : []),
+      ...(D.mittel ? [{ titel: undListe(D.mittel.teile), wert: (z) => mittelText(D, z) }] : []),
       { titel: "Endnote", wert: (z) => z.endnote },
     ];
   }
@@ -5308,7 +5622,9 @@ if (typeof document !== "undefined") {
 
   // Alle Noten einer Person mit Kursschnitt, ihre Mitarbeit Stunde für Stunde und je Zeitraum die Endnote samt Zwischenständen
   function karteVerlauf(k, s, f) {
-    const alleZeitraeume = [...zeitraeume()].sort((a, b) => (a.von || "").localeCompare(b.von || ""));
+    // Nach Anfang sortiert. Ein „Mittel aus“ steht hinter seinem letzten Teil
+    const ordnung = (Z) => (Array.isArray(Z.mittelAus) ? (Z.mittelAus.map((id) => (zr.liste.find((x) => x.id === id) || {}).von || "").sort().pop() || "") + "~" : Z.von || "");
+    const alleZeitraeume = [...zeitraeume()].sort((a, b) => ordnung(a).localeCompare(ordnung(b)));
     const zeitraumListe = alleZeitraeume.filter((Z) => f.zr.has(Z.id));
     const drin = (d) => zeitraumListe.some((Z) => (!Z.von || d >= Z.von) && (!Z.bis || d <= Z.bis));
     const drinAlle = (d) => alleZeitraeume.some((Z) => (!Z.von || d >= Z.von) && (!Z.bis || d <= Z.bis));
@@ -5356,9 +5672,33 @@ if (typeof document !== "undefined") {
     const perioden = zeitraumListe.map((Z) => {
       const D = berechnen(k, Z), z = D.zeilen.find((x) => x.s.id === s.id);
       if (!z || !(D.arbeiten.length || D.tests.length || D.mappe.length || D.stunden.length)) return null;
-      const Zf = f.voll ? Z : { ...Z, schluessel: schluesselFuer(Z), berichtigung: f.ber ? Z.berichtigung : 0 };
+      // Hat der Kurs in diesem Zeitraum einen eigenen Schlüssel, gilt der
+      const Zk = zeitraumFuerKurs(k, Z);
+      const wahl = (T) => (f.voll ? T : { ...T, schluessel: schluesselFuer(T), berichtigung: f.ber ? T.berichtigung : 0 });
+      const Zf = wahl(Zk);
       const listen = { arbeiten: D.arbeiten, tests: D.tests, mappe: D.mappe, mitarbeit: D.stunden };
       const tage = [...new Set(BEREICHE.filter((b) => f.gew.has(b.id)).flatMap((b) => listen[b.id]).map((a) => a.datum).filter(Boolean))].sort();
+      if (Array.isArray(Z.mittelAus)) {
+        // Mittel aus Zeiträumen: An jedem Tag das Mittel aus dem Stand der Teile, die bis dahin begonnen haben. Eigene Mitarbeitsnoten der Teile gelten an jedem Tag
+        const eigM = (T) => ({ mitarbeit: eigeneVon(k, T).mitarbeit });
+        const stand = tage.map((d) => {
+          const DD = kursBerechnen(k, Z, zr.liste, eigM, o, (T) => {
+            const von = fensterAnfang(d, f.fenster, T.von);
+            if ((T.von && d < T.von) || (T.bis && von > T.bis)) return null;
+            return { ...wahl(T), von, bis: T.bis && T.bis < d ? T.bis : d };
+          });
+          const zz = DD.zeilen.find((x) => x.s.id === s.id);
+          return { datum: d, wert: zz ? zz.endWert : null, note: zz ? zz.endVorschlag : "" };
+        }).filter((x) => x.wert != null);
+        let ende = z.endnote, endeVermerk = z.endVermerk, Df = D, zf = z;
+        if (!f.voll) {
+          Df = kursBerechnen(k, Z, zr.liste, eigM, o, wahl);
+          zf = Df.zeilen.find((x) => x.s.id === s.id) || z;
+          ende = zf.endVorschlag; endeVermerk = "";
+        }
+        if (f.fenster === "woche" || f.fenster === "monat") { ende = stand.length ? stand[stand.length - 1].note : ""; endeVermerk = ""; }
+        return { Z, D, z, Df, zf, stand, ende, endeVermerk };
+      }
       // Eine eigene Mitarbeitsnote verschiebt die Linie: an jedem Tag der Stand aus den Stunden plus der Abstand, den die eigene Note
       // am Ende zum Vorschlag aus den Stunden hat. So endet die Linie bei der eigenen Note. Bei 1 und 6 ist Schluss.
       // Ohne Vorschlag aus Stunden oder mit Vermerk gilt die eigene Eingabe an jedem Tag
@@ -5366,15 +5706,7 @@ if (typeof document !== "undefined") {
       const mitV = z.mitEigen && !z.mitVermerk && z.mitVorschlag ? { id: s.id, d: notenWert(z.mitEigen) - notenWert(z.mitVorschlag), min: Math.min(1, notenWert(z.mitEigen)) } : null;
       const oTag = mitV ? { ...o, mitVersatz: mitV } : o, eigTag = !mitV && z.mitEigen ? { mitarbeit: { [s.id]: eigenM } } : {};
       // Rolling Average: bei Woche und Monat zählt an jedem Tag nur, was in den 7 Tagen oder dem Monat bis zu diesem Tag liegt, nie vor dem Anfang des Zeitraums
-      const fensterVon = (d) => {
-        if (f.fenster !== "woche" && f.fenster !== "monat") return Z.von;
-        const J = +d.slice(0, 4), M = +d.slice(5, 7) - 1, T = +d.slice(8, 10);
-        let t;
-        if (f.fenster === "woche") t = new Date(Date.UTC(J, M, T - 6));
-        else { const letzter = new Date(Date.UTC(J, M, 0)).getUTCDate(); t = new Date(Date.UTC(J, M - 1, Math.min(T, letzter) + 1)); }
-        const iso = t.toISOString().slice(0, 10);
-        return Z.von && iso < Z.von ? Z.von : iso;
-      };
+      const fensterVon = (d) => fensterAnfang(d, f.fenster, Z.von);
       const stand = tage.map((d) => {
         const zz = zeitraumBerechnen(k, { ...Zf, von: fensterVon(d), bis: d }, eigTag, oTag).zeilen.find((x) => x.s.id === s.id);
         return { datum: d, wert: zz ? zz.endWert : null, note: zz ? zz.endVorschlag : "" };
@@ -5447,10 +5779,12 @@ if (typeof document !== "undefined") {
     // Überlappen sich Zeiträume, weicht der Titel ans rechte Ende seines Bandes aus, statt über einem anderen zu stehen
     const titelPlatz = [];
     const frei = (l, r) => !titelPlatz.some(([a, b]) => l < b + 8 && r > a - 8);
-    v.zeitraumListe.forEach((Z, i) => {
+    let bandNr = 0;
+    v.zeitraumListe.forEach((Z) => {
       const a = Math.max(t0, Z.von ? tag(Z.von) : t0), b = Math.min(t1, Z.bis ? tag(Z.bis) + 1 : t1);
       if (b <= a) return;
-      g.append(svgEl("rect", { x: xT(a), y: O - 16, width: xT(b) - xT(a), height: SO + SH - O + 16, style: i % 2 ? "fill:transparent" : "fill:var(--k-band)" }));
+      // Ein „Mittel aus“ liegt über seinen Teilen und bekommt kein eigenes Band, nur seinen Titel
+      if (!Array.isArray(Z.mittelAus)) g.append(svgEl("rect", { x: xT(a), y: O - 16, width: xT(b) - xT(a), height: SO + SH - O + 16, style: bandNr++ % 2 ? "fill:transparent" : "fill:var(--k-band)" }));
       if (xT(b) - xT(a) <= 60) return;
       const titel = Z.titel || "Ohne Titel", breit = titel.length * 6.2, l = xT(a) + 5, r = xT(b) - 5;
       if (frei(l, l + breit)) { titelPlatz.push([l, l + breit]); g.append(svgEl("text", { x: l, y: O - 5 }, titel)); }
@@ -5493,8 +5827,11 @@ if (typeof document !== "undefined") {
       const letzte = P.stand[P.stand.length - 1], farbe = n.note != null && noten[n.note] ? noten[n.note].farbe : "#c9ced6";
       const text = n.note != null ? n.text : P.endeVermerk, breit = Math.max(32, text.length * 8 + 14);
       const cx = Math.min(B - breit / 2 - 2, x(letzte.datum) + 10 + breit / 2), cy = y(letzte.wert);
-      g.append(svgEl("rect", { x: cx - breit / 2, y: cy - 10, width: breit, height: 20, rx: 6, style: `fill:${farbe}` }));
+      // Dunkler Rand und Beschriftung, damit die Note am Linienende nicht mit den Noten in den Zeilen darunter verwechselt wird
+      g.append(svgEl("rect", { x: cx - breit / 2, y: cy - 10, width: breit, height: 20, rx: 6, style: `fill:${farbe};stroke:var(--text);stroke-width:1.6` }));
       g.append(svgEl("text", { x: cx, y: cy + 4.5, "text-anchor": "middle", style: `fill:${helligkeit(farbe) < 0.5 ? "#fff" : "#1c1c1c"};font-weight:700;font-size:13px` }, text));
+      const voll = v.f.voll && v.f.fenster !== "woche" && v.f.fenster !== "monat";
+      g.append(svgEl("text", { x: cx + breit / 2, y: cy < O + 16 ? cy + 23 : cy - 15, "text-anchor": "end", style: "fill:var(--muted);font-size:10.5px" }, voll ? "Endnote" : "Note aus Auswahl"));
     });
     // Noten der Person, bei gleichem Tag und gleicher Note leicht versetzt
     const belegt = new Map();
@@ -5522,8 +5859,11 @@ if (typeof document !== "undefined") {
     // Mitarbeit: + als Strich nach oben, − nach unten, o als Punkt, fehlt als x
     if (!mitLeiste) return g;
     const mitte = reihe("mitarbeit").mitte;
+    const amTag = new Map();
     v.stunden.forEach((m) => {
-      const mx = x(m.datum);
+      const schon = amTag.get(m.datum) || 0;
+      amTag.set(m.datum, schon + 1);
+      const mx = x(m.datum) + schon * 6;
       if (m.z === "+") g.append(svgEl("line", { x1: mx, x2: mx, y1: mitte, y2: mitte - 13, style: "stroke:var(--k-plus);stroke-width:3;stroke-linecap:round" }));
       else if (m.z === "−") g.append(svgEl("line", { x1: mx, x2: mx, y1: mitte, y2: mitte + 13, style: "stroke:var(--k-minus);stroke-width:3;stroke-linecap:round" }));
       else if (m.z === "o") g.append(svgEl("circle", { cx: mx, cy: mitte, r: 2.6, style: "fill:var(--muted)" }));
@@ -5573,11 +5913,12 @@ if (typeof document !== "undefined") {
       // Bei einer Auswahl zählen nur die gewählten Bereiche, abgewählte Spalten bleiben leer
       const D = P.Df, z = P.zf;
       let aenderung = "";
-      if (vorher != null && z.endWert != null) {
+      // Die Änderung vergleicht aufeinander folgende Zeiträume. Ein „Mittel aus“ steht für sich
+      if (!z.mittelTeile && vorher != null && z.endWert != null) {
         const d = vorher - z.endWert;
         aenderung = Math.abs(d) < 0.005 ? "gleich" : `${komma2(Math.abs(d))} ${d > 0 ? "besser" : "schlechter"}`;
       }
-      if (z.endWert != null) vorher = z.endWert;
+      if (!z.mittelTeile && z.endWert != null) vorher = z.endWert;
       const mitZaehl = D.stunden.length ? `${z.zaehl["+"]} / ${z.zaehl.o} / ${z.zaehl["−"]}${z.fehlt ? `, ${z.fehlt} fehlt` : ""}` : "";
       tb.append(el("tr", {},
         el("td", { text: P.Z.titel || "Ohne Titel" }),
@@ -5589,7 +5930,10 @@ if (typeof document !== "undefined") {
       // Rechenweg mit den Anteilen, wie sie für diese Person gelten
       const da = BEREICHE.filter((b) => D.anteile[b.id] > 0 && z.werte[b.id] != null);
       const summe = da.reduce((a, b) => a + D.anteile[b.id], 0);
-      if (da.length && summe) {
+      if (z.mittelTeile) {
+        if (z.mittelTeile.length) tb.append(el("tr", { klasse: "rechenweg" }, el("td", { colspan: 7,
+          text: `Mittel aus ${undListe(z.mittelTeile.map((t) => `${t.titel} ${D.mittel.art === "werte" ? komma2(t.wert) : t.note}`))} = ${komma2(z.endWert)}, gerundet ${z.endVorschlag}${voll && z.endEigen ? `, eingetragen ${z.endEigen}` : ""}` })));
+      } else if (da.length && summe) {
         const pz = (x) => `${deG(Math.round(x * 1000) / 10)} %`, rest = 1 - z.berAnteil;
         const weg = da.map((b) => `${pz(D.anteile[b.id] / summe * rest)} ${b.name} ${b.id === "mitarbeit" ? `${z.mitarbeit} (${eindruck(z) || komma2(z.werte.mitarbeit)})` : komma2(z.werte[b.id])}`)
           .concat(z.berAnteil ? [`${pz(z.berAnteil)} Berichtigung 1 (${z.berAb} abgegeben)`] : []).join(" + ");
@@ -5682,30 +6026,48 @@ if (typeof document !== "undefined") {
       const hj = { 1: { von: `${y}-08-01`, ende: `${y + 1}-01-31` }, 2: { von: `${y + 1}-02-01`, ende: `${y + 1}-07-31` } };
       let n = heuteISO() >= hj[2].von ? 2 : 1, titelVonHand = false;
       const knopf = (x) => el("button", { type: "button", role: "tab", text: `${x}. Halbjahr` });
-      const k1 = knopf(1), k2 = knopf(2);
+      const k1 = knopf(1), k2 = knopf(2), k3 = el("button", { type: "button", role: "tab", text: "Mittel aus Zeiträumen" });
       const bisNeu = el("input", { type: "date" }), titelNeu = el("input", { type: "text" });
-      const titelVorschlag = () => (bisNeu.value === hj[n].ende ? `Leistung ${n}. Halbjahr ${sj}` : `Leistungsstand bis ${datumDE(bisNeu.value)}`);
+      // Mittel aus Zeiträumen: die Endnote ist das Mittel aus den Endnoten der gewählten Zeiträume, etwa Halbjahr aus zwei Quartalen
+      const einfache = zr.liste.filter((x) => !Array.isArray(x.mittelAus)), teilWahl = new Set();
+      const teileBox = el("div", { klasse: "stunden", stil: "margin:0 0 10px" }, el("span", { text: "Mittel aus:" }),
+        ...einfache.map((x) => { const b = el("button", { type: "button", klasse: "zweit", text: x.titel || "Ohne Titel", "aria-pressed": "false" });
+          b.addEventListener("click", () => { if (teilWahl.has(x.id)) teilWahl.delete(x.id); else teilWahl.add(x.id); b.classList.toggle("an", teilWahl.has(x.id)); b.setAttribute("aria-pressed", String(teilWahl.has(x.id))); zeigen(false); });
+          return b; }));
+      const bisFeld = el("label", { klasse: "feld", stil: "flex:0 1 180px" }, "Bis", bisNeu);
+      const hinweisNeu = el("p", { klasse: "hint", stil: "margin:8px 0 0;font-size:13px" });
+      const titelVorschlag = () => (n === 3 ? `Mittel aus ${undListe(einfache.filter((x) => teilWahl.has(x.id)).map((x) => x.titel || "Ohne Titel")) || "Zeiträumen"}`
+        : bisNeu.value === hj[n].ende ? `Leistung ${n}. Halbjahr ${sj}` : `Leistungsstand bis ${datumDE(bisNeu.value)}`);
       const zeigen = (bisSetzen) => {
-        k1.setAttribute("aria-selected", String(n === 1)); k2.setAttribute("aria-selected", String(n === 2));
-        if (bisSetzen) bisNeu.value = hj[n].ende;
-        bisNeu.min = hj[n].von;
+        k1.setAttribute("aria-selected", String(n === 1)); k2.setAttribute("aria-selected", String(n === 2)); k3.setAttribute("aria-selected", String(n === 3));
+        bisFeld.hidden = n === 3; teileBox.hidden = n !== 3;
+        if (n !== 3) { if (bisSetzen) bisNeu.value = hj[n].ende; bisNeu.min = hj[n].von; }
         if (!titelVonHand) titelNeu.value = titelVorschlag();
+        hinweisNeu.textContent = n === 3 ? "Die Endnote ist das Mittel aus den Endnoten der gewählten Zeiträume. Die Rundung übernimmt der neue Zeitraum vom gewählten."
+          : `Beginnt am ${datumDE(hj[1].von)} oder ${datumDE(hj[2].von)}, je nach Halbjahr. Schlüssel und Rundung übernimmt der neue Zeitraum vom gewählten.`;
       };
       k1.addEventListener("click", () => { n = 1; zeigen(true); });
       k2.addEventListener("click", () => { n = 2; zeigen(true); });
+      k3.addEventListener("click", () => { n = 3; zeigen(false); });
       bisNeu.addEventListener("change", () => zeigen(false));
       titelNeu.addEventListener("input", () => { titelVonHand = true; });
       const anlegen = el("button", { type: "button", text: "Anlegen" });
       anlegen.addEventListener("click", () => {
-        if (!bisNeu.value || bisNeu.value < hj[n].von) { bisNeu.classList.add("ungueltig"); return; }
-        const neu = { ...neuerZeitraum(Z), titel: titelNeu.value.trim() || titelVorschlag(), von: hj[n].von, bis: bisNeu.value };
+        let neu;
+        if (n === 3) {
+          if (!teilWahl.size) return;
+          neu = { ...neuerZeitraum(Z), titel: titelNeu.value.trim() || titelVorschlag(), von: "", bis: "", mittelAus: einfache.filter((x) => teilWahl.has(x.id)).map((x) => x.id), mittelArt: "noten" };
+        } else {
+          if (!bisNeu.value || bisNeu.value < hj[n].von) { bisNeu.classList.add("ungueltig"); return; }
+          neu = { ...neuerZeitraum(Z), titel: titelNeu.value.trim() || titelVorschlag(), von: hj[n].von, bis: bisNeu.value };
+        }
         zr.liste.push(neu); zr.aktiv = neu.id; zeitraeumeSpeichern(); leistungAufbauen();
       });
-      neuBox.append(el("div", { klasse: "reiter klein", role: "tablist", stil: "margin:0 0 10px" }, k1, k2),
-        el("div", { klasse: "reihe" }, el("label", { klasse: "feld", stil: "flex:0 1 180px" }, "Bis", bisNeu),
+      neuBox.append(el("div", { klasse: "reiter klein", role: "tablist", stil: "margin:0 0 10px" }, k1, k2, k3), teileBox,
+        el("div", { klasse: "reihe" }, bisFeld,
           el("label", { klasse: "feld", stil: "flex:1 1 240px" }, "Titel", titelNeu), anlegen,
           el("button", { type: "button", klasse: "zweit", text: "Abbrechen", onclick: () => { neuBox.hidden = true; } })),
-        el("p", { klasse: "hint", stil: "margin:8px 0 0;font-size:13px", text: `Beginnt am ${datumDE(hj[1].von)} oder ${datumDE(hj[2].von)}, je nach Halbjahr. Schlüssel und Rundung übernimmt der neue Zeitraum vom gewählten.` }));
+        hinweisNeu);
       zeigen(true);
     }
     p.append(el("div", { klasse: "reihe" }, kf, klassenFeld, zf, neuK), neuBox);
@@ -5717,20 +6079,49 @@ if (typeof document !== "undefined") {
     bisIn.addEventListener("change", () => { Z.bis = bisIn.value; zeitraeumeSpeichern(); if (k && k.schueler.length) inhaltZeigen(); });
     const loeschK = loeschKnopf("Zeitraum löschen", "Wirklich löschen?", () => {
       zr.liste = zr.liste.filter((x) => x !== Z);
+      zr.liste.forEach((x) => { if (Array.isArray(x.mittelAus)) x.mittelAus = x.mittelAus.filter((id) => id !== Z.id); });
       kurse.forEach((x) => { if (x.zeitraum) delete x.zeitraum[Z.id]; });
       zeitraeumeSpeichern(); kurseSpeichern(); leistungAufbauen();
     });
+    const istMittel = Array.isArray(Z.mittelAus);
+    const schalterKnopf = (text, an, klick) => el("button", { type: "button", klasse: "zweit" + (an ? " an" : ""), text, "aria-pressed": String(an), onclick: klick });
     p.append(el("div", { klasse: "reihe", stil: "margin-top:10px" }, el("label", { klasse: "feld", stil: "flex:1 1 220px" }, "Titel", titelIn),
-      el("label", { klasse: "feld", stil: "flex:0 1 170px" }, "Von", vonIn), el("label", { klasse: "feld", stil: "flex:0 1 170px" }, "Bis", bisIn), loeschK));
-    // Schlüssel für die Endnote, gilt im ganzen Zeitraum für alle Kurse
-    const schl = el("div", { klasse: "schluessel" }, el("div", { klasse: "titel", text: "Schlüssel für die Endnote in diesem Zeitraum, für alle Kurse" }));
-    BEREICHE.forEach((b) => {
+      istMittel ? null : el("label", { klasse: "feld", stil: "flex:0 1 170px" }, "Von", vonIn), istMittel ? null : el("label", { klasse: "feld", stil: "flex:0 1 170px" }, "Bis", bisIn), loeschK));
+    // Eigener Schlüssel des Kurses in diesem Zeitraum. Ohne ihn gilt der Schlüssel des Zeitraums, der für alle Kurse da ist
+    const eigK = k && !istMittel ? eigeneVon(k, Z) : null;
+    const kursSchl = eigK && eigK.schluessel && typeof eigK.schluessel === "object" ? (eigK.schluessel = schluesselPruefen(eigK.schluessel)) : null;
+    const schl = el("div", { klasse: "schluessel" }, el("div", { klasse: "titel", text: istMittel ? "Endnote als Mittel aus Zeiträumen"
+      : kursSchl ? `Schlüssel für die Endnote in diesem Zeitraum, nur für ${k.name || "diesen Kurs"}` : "Schlüssel für die Endnote in diesem Zeitraum, für alle Kurse" }));
+    if (istMittel) {
+      // Welche Zeiträume gemittelt werden und ob ihre Noten oder ihre ungerundeten Werte zählen
+      const wahlZeile = el("div", { klasse: "stunden", stil: "flex:1 1 100%" }, el("span", { text: "Mittel aus:" }),
+        ...zr.liste.filter((x) => !Array.isArray(x.mittelAus)).map((x) => schalterKnopf(x.titel || "Ohne Titel", Z.mittelAus.includes(x.id), () => {
+          Z.mittelAus = Z.mittelAus.includes(x.id) ? Z.mittelAus.filter((id) => id !== x.id) : zr.liste.filter((y) => y.id === x.id || Z.mittelAus.includes(y.id)).map((y) => y.id);
+          zeitraeume(); zeitraeumeSpeichern(); leistungAufbauen();
+        })));
+      const artMittel = el("select", { "aria-label": "Was gemittelt wird" });
+      [["noten", "die Noten der Zeiträume"], ["werte", "die ungerundeten Werte"]].forEach(([w, t]) => artMittel.append(el("option", { value: w, text: t })));
+      artMittel.value = Z.mittelArt === "werte" ? "werte" : "noten";
+      artMittel.addEventListener("change", () => { Z.mittelArt = artMittel.value; zeitraeumeSpeichern(); if (k && k.schueler.length) inhaltZeigen(); });
+      schl.append(wahlZeile, el("label", { klasse: "feld" }, "Gemittelt werden", artMittel));
+    }
+    if (!istMittel && k) {
+      const eigenIn = el("input", { type: "checkbox" });
+      eigenIn.checked = !!kursSchl;
+      eigenIn.addEventListener("change", () => {
+        if (eigenIn.checked) eigK.schluessel = { ...Z.schluessel }; else delete eigK.schluessel;
+        kurseSpeichern(); leistungAufbauen();
+      });
+      schl.append(el("label", { stil: "flex:1 1 100%;display:flex;gap:8px;align-items:center;font-size:14px" }, eigenIn, `Eigener Schlüssel für ${k.name || "diesen Kurs"}`));
+    }
+    if (!istMittel) BEREICHE.forEach((b) => {
+      const ziel = kursSchl || Z.schluessel;
       const f = el("input", { type: "number", min: "0", max: "100", step: "5", inputmode: "numeric", "aria-label": `Anteil ${b.name} in Prozent` });
-      f.value = Z.schluessel[b.id];
+      f.value = ziel[b.id];
       f.addEventListener("input", () => {
         const w = parseFloat(String(f.value).replace(",", "."));
-        Z.schluessel[b.id] = Number.isFinite(w) && w >= 0 ? w : 0;
-        zeitraeumeSpeichern();
+        ziel[b.id] = Number.isFinite(w) && w >= 0 ? w : 0;
+        if (kursSchl) kurseSpeichern(); else zeitraeumeSpeichern();
         if (k && k.schueler.length) inhaltZeigen();
       });
       schl.append(el("label", { klasse: "feld" }, b.name, el("span", { klasse: "prozent" }, f, "%")));
@@ -5743,7 +6134,7 @@ if (typeof document !== "undefined") {
       zeitraeumeSpeichern();
       if (k && k.schueler.length) inhaltZeigen();
     });
-    schl.append(el("label", { klasse: "feld" }, "Je Berichtigung als 1", el("span", { klasse: "prozent" }, berIn, "%")));
+    if (!istMittel) schl.append(el("label", { klasse: "feld" }, "Je Berichtigung als 1", el("span", { klasse: "prozent" }, berIn, "%")));
     // Rundung der Endnote: ganze Noten oder mit + und −, die Grenzen stehen am Beispiel der 2
     const R = Z.rundung;
     const artWahl = el("select", { "aria-label": "Rundung der Endnote" });
@@ -5810,6 +6201,17 @@ if (typeof document !== "undefined") {
     schl.append(el("div", { klasse: "rundung" }, el("label", { klasse: "feld" }, "Endnote", artWahl), regeln, naechste, drittel), rundungHinweis);
     p.append(schl);
     if (!k || !k.schueler.length) { ohneKurs(p); return; }
+    // Was in keinem Zeitraum liegt, zählt nirgends und fiele sonst nicht auf
+    const inEinem = (t) => !!t && zr.liste.some((T) => (!T.von || t >= T.von) && (!T.bis || t <= T.bis));
+    const draussen = [];
+    [["Arbeit", k.arbeiten], ["Test", k.tests], ["Abgabe", k.mappe], ["Berichtigung", k.berichtigung]].forEach(([art, l]) => (Array.isArray(l) ? l : []).forEach((a) => {
+      if (a && !inEinem(a.datum)) draussen.push(`${art} „${a.arbeit || a.titel || "Ohne Titel"}“ ${a.datum ? "vom " + datumDE(a.datum) : "ohne Datum"}`);
+    }));
+    const stDraussen = (Array.isArray(k.mitarbeit) ? k.mitarbeit : []).filter((m) => m && !inEinem(m.datum)).map((m) => m.datum).sort();
+    if (stDraussen.length) draussen.push(`Mitarbeit am ${stDraussen.slice(0, 6).map(datumKurz).join(", ")}${stDraussen.length > 6 ? ` und ${stDraussen.length - 6} weitere` : ""}`);
+    const anzahlDraussen = draussen.length - (stDraussen.length ? 1 : 0) + stDraussen.length;
+    if (anzahlDraussen) p.append(el("div", { klasse: "hinweisbox", stil: "margin-top:12px" },
+      el("span", { text: `${anzahlDraussen} ${anzahlDraussen === 1 ? "Eintrag dieses Kurses liegt" : "Einträge dieses Kurses liegen"} in keinem Zeitraum und ${anzahlDraussen === 1 ? "zählt" : "zählen"} nirgends: ${draussen.join(", ").replace(/\.$/, "")}.` })));
     const eigene = eigeneVon(k, Z);
     // Ansicht: Noten oder Statistik
     const knopfNoten = el("button", { type: "button", role: "tab", text: "Noten" });
@@ -5952,8 +6354,9 @@ if (typeof document !== "undefined") {
           D.aktiv.arbeiten ? notenZelle(z.arb, z.werte.arbeiten) : null,
           D.aktiv.tests ? notenZelle(z.tst, z.werte.tests) : null,
           D.aktiv.mappe ? notenZelle(z.mpp, z.werte.mappe) : null,
-          el("td", { klasse: "mit" }, zaehl, " ", mitIn),
+          D.mittel ? el("td", { klasse: "mit" }, zaehl, " ", z.mitVorschlag) : el("td", { klasse: "mit" }, zaehl, " ", mitIn),
           D.berichtigungen.length ? el("td", { klasse: "ber", text: `${z.berAb} von ${D.berichtigungen.length}` }) : null,
+          D.mittel ? el("td", { klasse: "noten", text: mittelText(D, z) }) : null,
           el("td", { klasse: "endnote" }, dez, endIn)));
       });
       aktualisieren = () => {
@@ -5974,7 +6377,8 @@ if (typeof document !== "undefined") {
         });
       };
       aktualisieren();
-      const kopf = ["Name", "Klasse", ...(D.aktiv.arbeiten ? ["Arbeiten"] : []), ...(D.aktiv.tests ? ["Tests"] : []), ...(D.aktiv.mappe ? ["Abgabe"] : []), "Mitarbeit", ...(D.berichtigungen.length ? ["Berichtigung"] : []), "Endnote"];
+      const kopf = ["Name", "Klasse", ...(D.aktiv.arbeiten ? ["Arbeiten"] : []), ...(D.aktiv.tests ? ["Tests"] : []), ...(D.aktiv.mappe ? ["Abgabe"] : []), "Mitarbeit", ...(D.berichtigungen.length ? ["Berichtigung"] : []),
+        ...(D.mittel ? [undListe(D.mittel.teile)] : []), "Endnote"];
       inhalt.append(el("div", { klasse: "tabelle-rahmen fest", stil: "padding:2px 6px;margin-top:12px" },
         el("table", { klasse: "leistung-tab" }, el("thead", {}, el("tr", {}, kopf.map((t) => el("th", { text: t })))), tbody)));
       inhalt.append(el("p", { klasse: "hint", stil: "margin:10px 0 0;font-size:13px",
@@ -6077,6 +6481,7 @@ if (typeof document !== "undefined") {
         if (D.stunden.length) angaben.push(`Mitarbeit aus ${D.stunden.length} ${D.stunden.length === 1 ? "Stunde" : "Stunden"}.`);
         const t = anteilText(D);
         const R2 = rundungPruefen(Z.rundung);
+        if (D.mittel) angaben.push(`Endnote: Mittel aus ${undListe(D.mittel.teile)}, gemittelt ${D.mittel.art === "werte" ? "aus den ungerundeten Werten" : "aus den Noten"}.`);
         if (t) angaben.push(`Endnote: ${t}. ` + (R2.tendenz
           ? `Gerundet am Beispiel der 2: 2+ ab ${zweiStellen(R2.neu)}, 2 ab ${zweiStellen(R2.glatt)}, 2− ab ${zweiStellen(R2.minus)}.`
           : `Ganze Noten, die 2 ab ${zweiStellen(R2.neu)}.`));
@@ -6149,6 +6554,16 @@ if (typeof document !== "undefined") {
     document.documentElement.classList.add("gesperrt");
   }
   $("entsperren").addEventListener("click", () => entsperren(true));
+  // Der Knopf oben gibt es nur mit eingerichteter Sperre
+  const sperrKnopfZeigen = () => { $("jetzt-sperren").hidden = !sperreDaten(); };
+  $("jetzt-sperren").addEventListener("click", sperren);
+  // Auch wenn das Tool offen liegen bleibt: nach 5 Minuten ohne Berührung sperren
+  let ruheTimer = 0;
+  const ruheNeu = () => {
+    clearTimeout(ruheTimer);
+    if (sperreDaten()) ruheTimer = setTimeout(() => { if (!document.documentElement.classList.contains("gesperrt")) sperren(); }, SPERRE_NACH);
+  };
+  ["pointerdown", "keydown", "touchstart", "wheel"].forEach((t) => document.addEventListener(t, ruheNeu, { capture: true, passive: true }));
   // Nach mehr als 5 Minuten im Hintergrund wieder sperren
   let verstecktSeit = 0;
   document.addEventListener("visibilitychange", () => {
@@ -6166,6 +6581,7 @@ if (typeof document !== "undefined") {
       Object.keys(localStorage).filter((x) => x.startsWith("notenauswertung-") && x !== "notenauswertung-thema").forEach((x) => localStorage.removeItem(x));
       sessionStorage.clear();
     } catch (e) { /* ohne Speicher */ }
+    try { indexedDB.deleteDatabase(STAND_DB); } catch (e) { /* ohne Datenbank */ }
     try {
       const weg = indexedDB.deleteDatabase(FOTO_DB);
       weg.onsuccess = weg.onerror = weg.onblocked = () => location.reload();
@@ -6173,9 +6589,10 @@ if (typeof document !== "undefined") {
   });
   // Einstellungen: Sperre einrichten oder ausschalten
   async function sperreEinstAufbauen() {
+    sperrKnopfZeigen(); ruheNeu();
     const an = !!sperreDaten(), geht = await sperreMoeglich(), k = $("sperre-schalter");
     if (an) {
-      $("sperre-hinweis").textContent = "Die Sperre ist an. Beim Öffnen und nach mehr als 5 Minuten im Hintergrund fragt das Tool nach Fingerabdruck, Face ID oder Gerätecode.";
+      $("sperre-hinweis").textContent = "Die Sperre ist an. Beim Öffnen, nach mehr als 5 Minuten im Hintergrund und nach 5 Minuten ohne Berührung fragt das Tool nach Fingerabdruck, Face ID oder Gerätecode. Oben rechts sperrt „Jetzt sperren“ sofort.";
       k.textContent = "Sperre ausschalten"; k.disabled = false;
     } else if (geht) {
       $("sperre-hinweis").textContent = "Mit der Sperre öffnet sich das Tool nur nach Fingerabdruck, Face ID oder Gerätecode. Dafür legt das iPad einen Passkey für diese Seite an, er steht danach bei den gespeicherten Passwörtern. Die Daten auf dem Gerät schützt wie bisher die Verschlüsselung des iPads.";
@@ -6223,7 +6640,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "16.12.2026 20:55";
+  const STAND = "17.12.2026 06:06";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
@@ -6231,7 +6648,20 @@ if (typeof document !== "undefined") {
     $("fassung-status").textContent = "Lade …";
     try { sessionStorage.setItem("notenauswertung-vorher", STAND); } catch (e) { /* ohne Speicher */ }
     entwurfSchreiben();
-    try { const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) { /* ohne Service Worker */ }
+    // Das Tool startet aus der Offline-Kopie. Deshalb erst warten, bis die neue Fassung dort eingerichtet ist, dann neu laden
+    try {
+      const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+      if (reg) {
+        await reg.update();
+        const w = reg.installing || reg.waiting;
+        if (w) await new Promise((ok) => {
+          const fertig = () => { if (w.state === "activated" || w.state === "redundant") ok(); };
+          w.addEventListener("statechange", fertig);
+          fertig();
+          setTimeout(ok, 30000);
+        });
+      }
+    } catch (e) { /* ohne Service Worker */ }
     location.reload();
   });
   try {
@@ -6241,6 +6671,29 @@ if (typeof document !== "undefined") {
       $("fassung-status").textContent = vorher === STAND ? "Keine neuere Fassung gefunden." : "Neue Fassung geladen.";
     }
   } catch (e) { /* ohne Speicher */ }
+
+  // ----- Zwei Fenster: speichert ein anderes Fenster, übernimmt dieses dessen Stand und baut die Ansicht neu auf.
+  // Sonst überschriebe das nächste Speichern hier die Änderungen von dort. Eingaben einer offenen Arbeit bleiben, sie liegen getrennt -----
+  window.addEventListener("storage", (e) => {
+    if (e.storageArea !== localStorage || (e.key !== KURSE_KEY && e.key !== ZEITRAUM_KEY) || nichtsMehrSchreiben) return;
+    if (e.key === KURSE_KEY) {
+      const neu = lesen(KURSE_KEY);
+      if (!Array.isArray(neu)) return;
+      kurse = neu;
+      kursBilderMerken();
+      if (!kurse.some((k) => k.id === aktiverKurs)) aktiverKurs = kurse[0] ? kurse[0].id : null;
+      if (!kurse.some((k) => k.id === bearbeitet)) bearbeitet = aktiverKurs;
+    } else {
+      const z = lesen(ZEITRAUM_KEY);
+      if (!z || !Array.isArray(z.liste)) return;
+      zr.liste = z.liste;
+      if (!zr.liste.some((Z) => Z.id === zr.aktiv)) zr.aktiv = z.aktiv || null;
+      zeitraeume();
+    }
+    kurswahlAufbauen();
+    if (kursDialog.open) kursEditorAufbauen();
+    bereichZeigen(aktiverBereich);
+  });
 
   // ----- Start -----
   entwurfLaden();
@@ -6252,6 +6705,9 @@ if (typeof document !== "undefined") {
   bereichZeigen(lesen(BEREICH_KEY) || "arbeit");
   if (sperreDaten()) { document.documentElement.classList.add("gesperrt"); entsperren(false); }
   else document.documentElement.classList.remove("gesperrt");
+  sperrKnopfZeigen(); ruheNeu();
+  standSchreiben("offen").catch(() => {});
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && standTimer) { clearTimeout(standTimer); standTimer = 0; standSchreiben().catch(() => {}); } });
   fotosLaden().then(() => { if (fotos.size) bereichZeigen(aktiverBereich); }).catch(() => {});
   // Auf iPad und iPhone: Safari darf Daten eines Tabs nach einiger Zeit ohne Nutzung löschen, die App auf dem Home-Bildschirm nicht
   const eigenstaendig = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
@@ -6263,7 +6719,21 @@ if (typeof document !== "undefined") {
       el("button", { type: "button", klasse: "leise", text: "Ausblenden", onclick: () => { box.hidden = true; } }));
   }
   if (istIOS && navigator.storage && navigator.storage.persist) navigator.storage.persisted().then((ja) => ja || navigator.storage.persist()).catch(() => {});
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => {});
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    // Hat der Browser im Hintergrund eine neue Fassung eingerichtet, steht das neben der Fassung. Sie gilt ab dem nächsten Laden oder über den Knopf
+    // Die Seite darf selbst nichts aus dem Netz holen. Deshalb nennt der Offline-Speicher seine Fassung: einmal beim Start, einmal nach dem Wechsel
+    let vorher = null, gewechselt = false;
+    const fragenNachFassung = () => { const c = navigator.serviceWorker.controller; if (c) c.postMessage("fassung"); };
+    navigator.serviceWorker.addEventListener("message", (e) => {
+      const f = e.data && e.data.fassung;
+      if (typeof f !== "string") return;
+      if (!gewechselt) vorher = f;
+      else if (vorher && f !== vorher && $("fassung-status").textContent !== "Lade …") $("fassung-status").textContent = "Neue Fassung da.";
+    });
+    fragenNachFassung();
+    navigator.serviceWorker.addEventListener("controllerchange", () => { gewechselt = true; fragenNachFassung(); });
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => {});
+  }
 }
 </script>
 <!-- pdf.js 3.11.174 (Mozilla Foundation, Apache-Lizenz 2.0) liegt als pdf.min.js und pdf.worker.min.js daneben -->
