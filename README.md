@@ -8,6 +8,8 @@ Seite: https://fmeierupb.github.io/Notenspiegel/
 
 Namen, Klassen, Kurse, im Kurs gespeicherte Arbeiten und Tests (Punkte und Noten), Abgaben, Mitarbeit, Zeiträume, Noten der Übersicht und die laufenden Eingaben stehen im Browserspeicher des Geräts und werden nirgendwohin übertragen. Eine Arbeit oder ein Test wird mit „Im Kurs speichern“ im Kurs gespeichert, auch unfertig, und lässt sich dort wieder laden oder löschen. Eine Backup-Datei ist eine mit Passwort verschlüsselte Kopie aller Kurse (AES-256-GCM, Schlüssel per PBKDF2-SHA256), die man selbst erstellt und ablegt. Auf Wunsch öffnet sich das Tool nur nach Fingerabdruck, Face ID oder Gerätecode, über einen Passkey für diese Seite. Die Seite verbietet sich per Content Security Policy jede ausgehende Verbindung (`connect-src 'none'`). Der Service Worker lädt nur die Programmdateien dieser Seite für den Offline-Betrieb.
 
+In den Einstellungen lässt sich die Verschlüsselung auf dem Gerät einschalten. Dann liegen Kurse, Noten, laufende Eingaben, Fotos und die Stände nur noch mit AES-256 verschlüsselt im Browserspeicher. Geöffnet wird mit einem Passwort, auf passenden Geräten zusätzlich mit Face ID, Fingerabdruck oder Gerätecode. Das Passwort wird nirgends gespeichert.
+
 ## Enthaltener Fremdcode
 
 pdf.js 3.11.174 der Mozilla Foundation, Apache-Lizenz 2.0, zum Lesen von PDF-Listen.

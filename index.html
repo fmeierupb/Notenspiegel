@@ -27,7 +27,7 @@
     const dunkel = t ? t === "dunkel" : matchMedia("(prefers-color-scheme: dark)").matches;
     document.documentElement.dataset.theme = dunkel ? "dark" : "light";
   } catch (e) { document.documentElement.dataset.theme = "light"; }
-  try { if (localStorage.getItem("notenauswertung-sperre")) document.documentElement.classList.add("gesperrt"); } catch (e) { /* ohne Speicher */ }
+  try { if (localStorage.getItem("notenauswertung-sperre") || localStorage.getItem("notenauswertung-schloss-v1")) document.documentElement.classList.add("gesperrt"); } catch (e) { /* ohne Speicher */ }
 </script>
 <style>
   /* "only light": Chrome auf Android dunkelt sonst die helle Ansicht selbst ab, dann sähen hell und dunkel gleich aus */
@@ -381,8 +381,13 @@
 <div id="sperre" role="dialog" aria-modal="true" aria-labelledby="sperre-titel">
   <div class="sperre-karte">
     <h1 id="sperre-titel">Notenauswertung</h1>
-    <p>Gesperrt. Zum Öffnen Fingerabdruck, Face ID oder Gerätecode bestätigen.</p>
+    <p id="sperre-text">Gesperrt. Zum Öffnen Fingerabdruck, Face ID oder Gerätecode bestätigen.</p>
     <button id="entsperren" class="gross" type="button">Entsperren</button>
+    <div id="schloss-box" hidden>
+      <input id="schloss-pw" type="password" autocomplete="current-password" placeholder="Passwort" aria-label="Passwort" style="width:100%;box-sizing:border-box;margin:0 0 10px;font:inherit;font-size:17px;padding:11px 12px;border:1px solid var(--border);border-radius:8px;background:var(--feld);color:var(--text)">
+      <button id="schloss-ok" class="gross" type="button">Entsperren</button>
+      <div class="knoepfe"><button id="schloss-passkey" class="leise" type="button" hidden>Mit Face ID, Fingerabdruck oder Gerätecode</button></div>
+    </div>
     <div id="sperre-status" class="status"></div>
     <div class="knoepfe"><button id="sperre-notfall" class="leise" type="button">Entsperren geht nicht mehr?</button></div>
     <div id="sperre-notfall-box" hidden>
@@ -659,6 +664,12 @@
           <label class="feld">− zählt als<input type="number" min="1" max="6" step="0.5" data-einst="leistung.minus" style="width:6em"></label>
         </div>
         <p class="hint" style="margin:10px 0 0">Wie die Endnote gerundet wird, stellst du in der Übersicht beim Schlüssel ein.</p>
+      </div>
+      <div class="abschnitt">
+        <h3>Verschlüsselung</h3>
+        <p class="hint" id="krypt-hinweis"></p>
+        <div class="reihe" id="krypt-knoepfe" style="align-items:center"></div>
+        <div id="krypt-status" class="status" style="margin:6px 0 0"></div>
       </div>
       <div class="abschnitt">
         <h3>Sperre</h3>
@@ -2972,8 +2983,29 @@ if (typeof document !== "undefined") {
   // Sonst wäre alles seitdem nach dem Schließen still verloren
   const gescheitert = new Set();
   const WICHTIG = /-(kurse|zeitraeume|einstellungen|entwurf)-v1$/;
+  // ----- Verschlüsselung auf dem Gerät: Kurse mit allen Noten, laufende Eingaben, Fotos und die Stände liegen dann nur verschlüsselt im Speicher (AES-256-GCM).
+  // Der Datenschlüssel ist zufällig und liegt selbst nur verschlüsselt vor: mit einem Schlüssel aus dem Passwort und, wenn eingerichtet, mit einem aus dem Passkey.
+  // Entschlüsselt gibt es ihn nur im Arbeitsspeicher, solange das Tool entsperrt ist -----
+  const SCHLOSS_KEY = "notenauswertung-schloss-v1";
+  const GEHEIM = /-(kurse|entwurf)-v1$/;
+  let schluessel = null, schluesselRoh = null;
+  let schlossAktiv = (() => { const s = lesen(SCHLOSS_KEY); return !!(s && s.pw); })();
+  let schreibKette = Promise.resolve();
+  const letzterText = new Map();
   const schreiben = (key, wert) => {
     if (nichtsMehrSchreiben) return false;
+    if (schlossAktiv && GEHEIM.test(key)) {
+      // Gesperrt wird nichts geschrieben, sonst läge ein leerer Stand über den verschlüsselten Daten
+      if (!schluessel) return false;
+      const text = JSON.stringify(wert);
+      if (letzterText.get(key) === text) return true;
+      letzterText.set(key, text);
+      schreibKette = schreibKette.then(async () => {
+        try { localStorage.setItem(key, JSON.stringify(await kVerschluesseln(text))); if (gescheitert.delete(key)) speicherMeldung(); }
+        catch (e) { letzterText.delete(key); gescheitert.add(key); speicherMeldung(); }
+      });
+      return true;
+    }
     try { localStorage.setItem(key, JSON.stringify(wert)); if (gescheitert.delete(key)) speicherMeldung(); return true; }
     catch (e) { if (WICHTIG.test(key)) { gescheitert.add(key); speicherMeldung(); } return false; }
   };
@@ -3175,9 +3207,9 @@ if (typeof document !== "undefined") {
     schreiben(ENTWURF_KEY, d);
   }
   const entwurfMerken = () => { clearTimeout(entwurfTimer); entwurfTimer = setTimeout(entwurfSchreiben, 300); };
-  function entwurfLaden() {
-    const d = lesen(ENTWURF_KEY);
-    if (!d || typeof d !== "object") return;
+  function entwurfLaden(vorgabe) {
+    const d = vorgabe !== undefined ? vorgabe : lesen(ENTWURF_KEY);
+    if (!d || typeof d !== "object" || d.krypt) return;
     if (d.geladen && typeof d.geladen === "object") Object.entries(d.geladen).forEach(([id, aid]) => { if (kursDa(id) && typeof aid === "string") geladen.set(id, aid); });
     Object.entries(d.kurse || {}).forEach(([id, x]) => {
       if (!x || !kursDa(id)) return;
@@ -4116,21 +4148,26 @@ if (typeof document !== "undefined") {
     });
   }
   async function fotosLaden() {
-    const db = await fotoDb();
+    const db = await fotoDb(), roh = [];
     await new Promise((ok, nein) => {
       const rq = db.transaction("fotos").objectStore("fotos").openCursor();
-      rq.onsuccess = () => { const c = rq.result; if (c) { fotos.set(c.key, c.value); c.continue(); } else ok(); };
+      rq.onsuccess = () => { const c = rq.result; if (c) { roh.push([c.key, c.value]); c.continue(); } else ok(); };
       rq.onerror = () => nein(rq.error);
     });
     db.close();
+    for (const [id, w] of roh) {
+      if (w && typeof w === "object" && w.krypt) { if (schluessel) { try { fotos.set(id, await kEntschluesseln(w)); } catch (e) { /* nicht lesbar */ } } }
+      else if (typeof w === "string") fotos.set(id, w);
+    }
   }
   // eintraege: [[Schüler-ID, Bild oder null zum Löschen]]
   async function fotosSchreiben(eintraege) {
-    if (nichtsMehrSchreiben || !eintraege.length) return;
+    if (nichtsMehrSchreiben || !eintraege.length || (schlossAktiv && !schluessel)) return;
+    const werte = schlossAktiv ? await Promise.all(eintraege.map(([, b]) => (b ? kVerschluesseln(b) : null))) : eintraege.map(([, b]) => b);
     const db = await fotoDb();
     await new Promise((ok, nein) => {
       const tx = db.transaction("fotos", "readwrite"), st = tx.objectStore("fotos");
-      eintraege.forEach(([id, b]) => (b ? st.put(b, id) : st.delete(id)));
+      eintraege.forEach(([id, b], i) => (b ? st.put(werte[i], id) : st.delete(id)));
       tx.oncomplete = ok;
       tx.onerror = () => nein(tx.error);
     });
@@ -4268,8 +4305,9 @@ if (typeof document !== "undefined") {
   function standMerken() { clearTimeout(standTimer); standTimer = setTimeout(() => { standTimer = 0; standSchreiben().catch(() => {}); }, 3000); }
   // key: das Datum des Tages, "offen" für den Stand beim Öffnen oder "vor" für den Stand vor dem Wiederherstellen
   async function standSchreiben(key = heuteDatum()) {
-    if (nichtsMehrSchreiben || !kurse.length) return;
-    const wert = { zeit: new Date().toISOString(), daten: JSON.stringify({ kurse, zeitraeume: zr }) };
+    if (nichtsMehrSchreiben || !kurse.length || (schlossAktiv && !schluessel)) return;
+    const text = JSON.stringify({ kurse, zeitraeume: zr });
+    const wert = { zeit: new Date().toISOString(), daten: schlossAktiv ? await kVerschluesseln(text) : text };
     const db = await standDb();
     await new Promise((ok, nein) => {
       const tx = db.transaction("tage", "readwrite"), st = tx.objectStore("tage");
@@ -4278,6 +4316,11 @@ if (typeof document !== "undefined") {
       rq.onsuccess = () => rq.result.filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)).sort().slice(0, -7).forEach((x) => st.delete(x));
       tx.oncomplete = ok; tx.onerror = () => nein(tx.error);
     });
+    db.close();
+  }
+  async function staendeLeeren() {
+    const db = await standDb();
+    await new Promise((ok, nein) => { const tx = db.transaction("tage", "readwrite"); tx.objectStore("tage").clear(); tx.oncomplete = ok; tx.onerror = () => nein(tx.error); });
     db.close();
   }
   async function staendeLesen() {
@@ -4305,7 +4348,8 @@ if (typeof document !== "undefined") {
     const status = el("span", { klasse: "status", stil: "margin:0" });
     const knopf = loeschKnopf("Diesen Stand wiederherstellen", "Wirklich? Der jetzige Stand wird ersetzt", async () => {
       try {
-        const d = JSON.parse(liste[+wahl.value].daten);
+        const roh = liste[+wahl.value].daten;
+        const d = JSON.parse(roh && typeof roh === "object" ? await kEntschluesseln(roh) : roh);
         if (!d || !Array.isArray(d.kurse)) throw new Error("leer");
         await standSchreiben("vor");
         kurse = d.kurse;
@@ -4344,6 +4388,155 @@ if (typeof document !== "undefined") {
     const k = await schluesselAus(passwort, ausB64(obj.salz), obj.runden);
     const t = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ausB64(obj.iv) }, k, ausB64(obj.daten));
     return new TextDecoder().decode(t);
+  }
+  async function schluesselSetzen(roh) {
+    schluesselRoh = roh;
+    schluessel = await crypto.subtle.importKey("raw", roh, "AES-GCM", false, ["encrypt", "decrypt"]);
+  }
+  async function kVerschluesseln(text) {
+    const iv = zufall(12);
+    return { krypt: 1, iv: nachB64(iv), d: nachB64(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, schluessel, new TextEncoder().encode(text))) };
+  }
+  async function kEntschluesseln(o) {
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: ausB64(o.iv) }, schluessel, ausB64(o.d)));
+  }
+  // Hülle: der Datenschlüssel, verschlüsselt mit einem Schlüssel aus Passwort oder Passkey
+  const KRYPT_RUNDEN = 600000;
+  async function huelle(k, roh) { const iv = zufall(12); return { iv: nachB64(iv), key: nachB64(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, k, roh)) }; }
+  async function ausHuelle(k, h) { return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: ausB64(h.iv) }, k, ausB64(h.key))); }
+  async function pwHuelle(pw, roh) { const salz = zufall(16); return { salz: nachB64(salz), runden: KRYPT_RUNDEN, ...(await huelle(await schluesselAus(pw, salz, KRYPT_RUNDEN), roh)) }; }
+  async function rohAusPasswort(h, pw) { return ausHuelle(await schluesselAus(pw, ausB64(h.salz), h.runden), h); }
+  // Passkey: Das Gerät gibt nach Face ID, Fingerabdruck oder Gerätecode einen geheimen Wert heraus, der nur zu diesem Passkey und diesem Salz gehört.
+  // Daraus entsteht der Schlüssel für die Hülle. Das können Geräte ab iPadOS 18, verlässlich ab 18.4
+  async function passkeySchluessel(id, salz) {
+    const a = await navigator.credentials.get({ publicKey: { challenge: zufall(32), allowCredentials: [{ type: "public-key", id: ausB64url(id) }],
+      userVerification: "required", timeout: 120000, extensions: { prf: { eval: { first: salz } } } } });
+    const r = a && a.getClientExtensionResults ? a.getClientExtensionResults().prf : null, bytes = r && r.results && r.results.first;
+    if (!bytes) { const e = new Error("Dieses Gerät gibt über den Passkey keinen Schlüssel heraus."); e.name = "KeinSchluessel"; throw e; }
+    return crypto.subtle.importKey("raw", new Uint8Array(bytes).slice(0, 32), "AES-GCM", false, ["encrypt", "decrypt"]);
+  }
+  async function passkeyHuelle() {
+    const c = await navigator.credentials.create({ publicKey: {
+      rp: { name: "Notenauswertung" },
+      user: { id: zufall(16), name: "Notenauswertung Verschlüsselung", displayName: "Notenauswertung Verschlüsselung" },
+      challenge: zufall(32),
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "preferred" },
+      timeout: 120000, attestation: "none", extensions: { prf: {} },
+    } });
+    if (!c) throw new Error("Es wurde kein Passkey angelegt.");
+    const id = b64url(c.rawId), salz = zufall(32);
+    const h = await huelle(await passkeySchluessel(id, salz), schluesselRoh);
+    // Probe: Der Passkey muss denselben Schlüssel noch einmal herausgeben, sonst ließe sich später nichts öffnen
+    const probe = await ausHuelle(await passkeySchluessel(id, salz), h);
+    if (nachB64(probe) !== nachB64(schluesselRoh)) throw new Error("Die Probe mit dem Passkey ist gescheitert.");
+    return { id, salz: nachB64(salz), ...h };
+  }
+  // Sperrbildschirm der Verschlüsselung: Passwort oder Passkey. Erst danach liegen die Daten lesbar im Arbeitsspeicher
+  function aufschliessen() {
+    return new Promise((ok) => {
+      const S = lesen(SCHLOSS_KEY), st = $("sperre-status");
+      let laeuft = false;
+      document.documentElement.classList.add("gesperrt");
+      $("entsperren").hidden = true; $("schloss-box").hidden = false;
+      $("sperre-text").textContent = S.pk ? "Verschlüsselt. Zum Öffnen Face ID, Fingerabdruck oder Gerätecode bestätigen oder das Passwort eingeben." : "Verschlüsselt. Zum Öffnen das Passwort eingeben.";
+      const fertig = async (roh) => {
+        await schluesselSetzen(roh);
+        $("schloss-pw").value = ""; st.textContent = ""; $("schloss-box").hidden = true;
+        ok();
+      };
+      const mitPasswort = async () => {
+        if (laeuft || !$("schloss-pw").value) return;
+        laeuft = true; st.textContent = "Prüfe …";
+        try { await fertig(await rohAusPasswort(S.pw, $("schloss-pw").value)); } catch (e) { st.textContent = "Das Passwort stimmt nicht."; }
+        laeuft = false;
+      };
+      const mitPasskey = async (vonHand) => {
+        if (laeuft) return;
+        laeuft = true; st.textContent = "";
+        try { await fertig(await ausHuelle(await passkeySchluessel(S.pk.id, ausB64(S.pk.salz)), S.pk)); }
+        catch (e) { if (vonHand) st.textContent = "Das hat nicht geklappt. Nochmal versuchen oder das Passwort eingeben."; }
+        laeuft = false;
+      };
+      $("schloss-ok").onclick = mitPasswort;
+      $("schloss-pw").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); mitPasswort(); } };
+      $("schloss-passkey").hidden = !S.pk;
+      $("schloss-passkey").onclick = () => mitPasskey(true);
+      if (S.pk) mitPasskey(false); else $("schloss-pw").focus();
+    });
+  }
+  async function kryptEinrichten(pw) {
+    const roh = zufall(32), S = { v: 1, pw: await pwHuelle(pw, roh) };
+    // Probe vor dem ersten Schreiben: Öffnet das Passwort die Hülle wieder?
+    if (nachB64(await rohAusPasswort(S.pw, pw)) !== nachB64(roh)) throw new Error("Die Probe ist gescheitert.");
+    localStorage.setItem(SCHLOSS_KEY, JSON.stringify(S));
+    await schluesselSetzen(roh);
+    schlossAktiv = true;
+    letzterText.clear();
+    // Die bisherige Sperre verdeckte nur den Bildschirm, sie wird durch das Aufschließen ersetzt
+    entfernen(SPERRE_KEY);
+    kurseSpeichern(); entwurfSchreiben();
+    await schreibKette;
+    const k = lesen(KURSE_KEY);
+    if (kurse.length && !(k && k.krypt)) throw new Error("Die Kurse ließen sich nicht verschlüsselt speichern.");
+    await fotosSchreiben([...fotos]);
+    await staendeLeeren();
+    await standSchreiben();
+  }
+  async function kryptAusschalten() {
+    await schreibKette;
+    schlossAktiv = false; schluessel = null; schluesselRoh = null;
+    letzterText.clear();
+    kurseSpeichern(); entwurfSchreiben();
+    await fotosSchreiben([...fotos]);
+    await staendeLeeren();
+    entfernen(SCHLOSS_KEY);
+    await standSchreiben();
+  }
+  function kryptEinstAufbauen() {
+    const h = $("krypt-hinweis"), kn = $("krypt-knoepfe"), st = $("krypt-status");
+    kn.innerHTML = "";
+    const melden = (t, fehler) => { st.textContent = t; st.classList.toggle("fehler", !!fehler); };
+    const neu = () => { kryptEinstAufbauen(); sperreEinstAufbauen(); };
+    if (!schlossAktiv) {
+      h.textContent = "Kurse, Noten, laufende Eingaben, Fotos und die Stände auf diesem Gerät liegen unverschlüsselt im Browserspeicher. Mit der Verschlüsselung fragt das Tool bei jedem Öffnen und nach jeder Sperre nach dem Passwort. Ohne Passwort kommt niemand an die Daten, auch du nicht. Dann hilft nur eine Backup-Datei.";
+      kn.append(el("button", { type: "button", klasse: "zweit", text: "Verschlüsselung einrichten", onclick: async () => {
+        const pw = await passwortFragen({ titel: "Verschlüsselung einrichten", wiederholen: true, knopf: "Verschlüsseln",
+          text: "Mit diesem Passwort werden die Daten auf diesem Gerät verschlüsselt. Es wird nirgends gespeichert. Vergisst du es, lassen sich die Daten nur noch aus einer Backup-Datei wiederherstellen." });
+        if (pw == null) return;
+        melden("Verschlüssele …");
+        try { await kryptEinrichten(pw); melden("Die Daten auf diesem Gerät sind jetzt verschlüsselt."); }
+        catch (e) { melden("Das hat nicht geklappt: " + (e.message || e.name), true); }
+        neu();
+      } }));
+      return;
+    }
+    const S = lesen(SCHLOSS_KEY) || {};
+    h.textContent = "Die Daten auf diesem Gerät sind verschlüsselt (AES-256). Beim Öffnen, nach mehr als 5 Minuten im Hintergrund und nach 5 Minuten ohne Berührung fragt das Tool nach " +
+      (S.pk ? "Face ID, Fingerabdruck oder Gerätecode, ersatzweise nach dem Passwort." : "dem Passwort.") + " Oben rechts sperrt „Jetzt sperren“ sofort.";
+    if (S.pk) kn.append(loeschKnopf("Face ID oder Fingerabdruck entfernen", "Wirklich entfernen?", () => {
+      delete S.pk; schreiben(SCHLOSS_KEY, S); melden("Entfernt. Zum Öffnen gilt jetzt nur das Passwort. Den Passkey kannst du bei den gespeicherten Passwörtern löschen."); neu();
+    }));
+    else kn.append(el("button", { type: "button", klasse: "zweit", text: "Face ID oder Fingerabdruck hinzufügen", onclick: async () => {
+      melden("");
+      try { S.pk = await passkeyHuelle(); schreiben(SCHLOSS_KEY, S); melden("Hinzugefügt. Das Passwort gilt weiter als Ersatz."); }
+      catch (e) {
+        melden(e.name === "KeinSchluessel" ? "Dieses Gerät kann das nicht. Es braucht iPadOS 18 oder neuer, und Passkeys müssen erlaubt sein. Das Passwort gilt weiter."
+          : e.name === "NotAllowedError" ? "Abgebrochen oder nicht erlaubt. Auf Dienstgeräten kann die Schule Passkeys abgeschaltet haben. Das Passwort gilt weiter."
+          : "Das ging nicht: " + (e.message || e.name), true);
+      }
+      neu();
+    } }));
+    kn.append(el("button", { type: "button", klasse: "zweit", text: "Passwort ändern", onclick: async () => {
+      const pw = await passwortFragen({ titel: "Passwort ändern", wiederholen: true, knopf: "Ändern", text: "Das neue Passwort gilt ab dem nächsten Öffnen. Die Daten bleiben, wie sie sind." });
+      if (pw == null) return;
+      try { S.pw = await pwHuelle(pw, schluesselRoh); schreiben(SCHLOSS_KEY, S); melden("Das Passwort ist geändert."); }
+      catch (e) { melden("Das ging nicht: " + (e.message || e.name), true); }
+    } }));
+    kn.append(loeschKnopf("Verschlüsselung ausschalten", "Wirklich? Die Daten liegen dann wieder offen", async () => {
+      try { await kryptAusschalten(); melden("Die Verschlüsselung ist aus."); } catch (e) { melden("Das ging nicht: " + (e.message || e.name), true); }
+      neu();
+    }));
   }
   // Passwort abfragen. Beim Erstellen zweimal, damit ein Tippfehler die Datei nicht unlesbar macht
   function passwortFragen({ titel, text, wiederholen, knopf, fehler }) {
@@ -4929,6 +5122,7 @@ if (typeof document !== "undefined") {
   }));
   const einstOeffnen = () => {
     sperreEinstAufbauen();
+    kryptEinstAufbauen();
     einstArtZeigen(["arbeit", "tests"].includes(aktiverBereich) || !$("ergebnis").hidden ? modus : "arbeit");
     einstDialog.showModal();
   };
@@ -6554,26 +6748,29 @@ if (typeof document !== "undefined") {
     } finally { entsperrenLaeuft = false; }
   }
   function sperren() {
+    // Mit Verschlüsselung heißt sperren: neu laden. So verschwinden Schlüssel und Daten aus dem Arbeitsspeicher
+    if (schlossAktiv) { entwurfSchreiben(); schreibKette.then(() => location.reload()); return; }
     if (!sperreDaten()) return;
     document.querySelectorAll("dialog[open]").forEach((d) => d.close());
     document.documentElement.classList.add("gesperrt");
   }
   $("entsperren").addEventListener("click", () => entsperren(true));
   // Der Knopf oben gibt es nur mit eingerichteter Sperre
-  const sperrKnopfZeigen = () => { $("jetzt-sperren").hidden = !sperreDaten(); };
+  const sperrKnopfZeigen = () => { $("jetzt-sperren").hidden = !sperreDaten() && !schlossAktiv; };
   $("jetzt-sperren").addEventListener("click", sperren);
   // Auch wenn das Tool offen liegen bleibt: nach 5 Minuten ohne Berührung sperren
   let ruheTimer = 0;
   const ruheNeu = () => {
     clearTimeout(ruheTimer);
-    if (sperreDaten()) ruheTimer = setTimeout(() => { if (!document.documentElement.classList.contains("gesperrt")) sperren(); }, SPERRE_NACH);
+    if (sperreDaten() || schlossAktiv) ruheTimer = setTimeout(() => { if (!document.documentElement.classList.contains("gesperrt")) sperren(); }, SPERRE_NACH);
   };
   ["pointerdown", "keydown", "touchstart", "wheel"].forEach((t) => document.addEventListener(t, ruheNeu, { capture: true, passive: true }));
   // Nach mehr als 5 Minuten im Hintergrund wieder sperren
   let verstecktSeit = 0;
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") { verstecktSeit = Date.now(); return; }
-    if (verstecktSeit && Date.now() - verstecktSeit > SPERRE_NACH && sperreDaten()) { sperren(); entsperren(false); }
+    if (verstecktSeit && Date.now() - verstecktSeit > SPERRE_NACH && schlossAktiv && schluessel) sperren();
+    else if (verstecktSeit && Date.now() - verstecktSeit > SPERRE_NACH && !schlossAktiv && sperreDaten()) { sperren(); entsperren(false); }
   });
   // Notfall: ohne Entsperren bleibt nur, alles auf diesem Gerät zu löschen und aus einer Backup-Datei wiederherzustellen
   $("sperre-notfall").addEventListener("click", () => { $("sperre-notfall-box").hidden = !$("sperre-notfall-box").hidden; });
@@ -6595,6 +6792,13 @@ if (typeof document !== "undefined") {
   // Einstellungen: Sperre einrichten oder ausschalten
   async function sperreEinstAufbauen() {
     sperrKnopfZeigen(); ruheNeu();
+    // Mit Verschlüsselung übernimmt das Aufschließen die Aufgabe der Sperre
+    if (schlossAktiv) {
+      $("sperre-hinweis").textContent = "Die Verschlüsselung sperrt das Tool schon selbst. Eine zusätzliche Sperre gibt es dann nicht.";
+      $("sperre-schalter").hidden = true;
+      return;
+    }
+    $("sperre-schalter").hidden = false;
     const an = !!sperreDaten(), geht = await sperreMoeglich(), k = $("sperre-schalter");
     if (an) {
       $("sperre-hinweis").textContent = "Die Sperre ist an. Beim Öffnen, nach mehr als 5 Minuten im Hintergrund und nach 5 Minuten ohne Berührung fragt das Tool nach Fingerabdruck, Face ID oder Gerätecode. Oben rechts sperrt „Jetzt sperren“ sofort.";
@@ -6645,7 +6849,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "17.12.2026 07:26";
+  const STAND = "17.12.2026 08:52";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
@@ -6680,40 +6884,73 @@ if (typeof document !== "undefined") {
   // ----- Zwei Fenster: speichert ein anderes Fenster, übernimmt dieses dessen Stand und baut die Ansicht neu auf.
   // Sonst überschriebe das nächste Speichern hier die Änderungen von dort. Eingaben einer offenen Arbeit bleiben, sie liegen getrennt -----
   window.addEventListener("storage", (e) => {
-    if (e.storageArea !== localStorage || (e.key !== KURSE_KEY && e.key !== ZEITRAUM_KEY) || nichtsMehrSchreiben) return;
-    if (e.key === KURSE_KEY) {
-      const neu = lesen(KURSE_KEY);
+    if (e.storageArea !== localStorage || nichtsMehrSchreiben) return;
+    // Wurde die Verschlüsselung in einem anderen Fenster ein- oder ausgeschaltet oder das Passwort geändert, fängt dieses Fenster neu an
+    if (e.key === SCHLOSS_KEY) { location.reload(); return; }
+    if (e.key !== KURSE_KEY && e.key !== ZEITRAUM_KEY) return;
+    const zeigen = () => { kurswahlAufbauen(); if (kursDialog.open) kursEditorAufbauen(); bereichZeigen(aktiverBereich); };
+    const uebernehmen = (neu, text) => {
       if (!Array.isArray(neu)) return;
       kurse = neu;
+      if (text) letzterText.set(KURSE_KEY, text);
       kursBilderMerken();
       if (!kurse.some((k) => k.id === aktiverKurs)) aktiverKurs = kurse[0] ? kurse[0].id : null;
       if (!kurse.some((k) => k.id === bearbeitet)) bearbeitet = aktiverKurs;
+      zeigen();
+    };
+    if (e.key === KURSE_KEY) {
+      const neu = lesen(KURSE_KEY);
+      if (neu && neu.krypt) { if (schluessel) kEntschluesseln(neu).then((t) => uebernehmen(JSON.parse(t), t)).catch(() => {}); }
+      else if (!schlossAktiv) uebernehmen(neu);
     } else {
       const z = lesen(ZEITRAUM_KEY);
       if (!z || !Array.isArray(z.liste)) return;
       zr.liste = z.liste;
       if (!zr.liste.some((Z) => Z.id === zr.aktiv)) zr.aktiv = z.aktiv || null;
       zeitraeume();
+      zeigen();
     }
-    kurswahlAufbauen();
-    if (kursDialog.open) kursEditorAufbauen();
-    bereichZeigen(aktiverBereich);
   });
 
   // ----- Start -----
-  entwurfLaden();
-  datenAnpassen();
-  zeitraeume();
-  zeitraeumeSpeichern();
-  kurswahlAufbauen();
-  modusSetzen(modus);
-  bereichZeigen(lesen(BEREICH_KEY) || "arbeit");
-  if (sperreDaten()) { document.documentElement.classList.add("gesperrt"); entsperren(false); }
-  else document.documentElement.classList.remove("gesperrt");
-  sperrKnopfZeigen(); ruheNeu();
-  standSchreiben("offen").catch(() => {});
+  // Mit Verschlüsselung kommt erst das Aufschließen. Bis dahin sind keine Daten im Arbeitsspeicher und es wird nichts geschrieben
+  async function starten() {
+    let entwurf;
+    if (schlossAktiv) {
+      await aufschliessen();
+      try {
+        const roh = lesen(KURSE_KEY), e = lesen(ENTWURF_KEY);
+        // Liegt nach einem abgebrochenen Einrichten noch etwas offen da, wird es übernommen und beim nächsten Speichern verschlüsselt
+        const text = roh && roh.krypt ? await kEntschluesseln(roh) : null;
+        kurse = text ? JSON.parse(text) : Array.isArray(roh) ? roh : [];
+        if (text) letzterText.set(KURSE_KEY, text);
+        entwurf = e && e.krypt ? JSON.parse(await kEntschluesseln(e)) : e || null;
+      } catch (err) {
+        // Nie mit leeren Daten weitermachen, das nächste Speichern würde die verschlüsselten überschreiben
+        schluessel = null; schluesselRoh = null;
+        $("sperre-status").textContent = "Die Daten ließen sich nicht entschlüsseln. Es wurde nichts verändert.";
+        return;
+      }
+      const a = lesen(KURSE_KEY + "-aktiv");
+      aktiverKurs = kurse.some((k) => k.id === a) ? a : kurse[0] && kurse[0].id;
+      kursBilderMerken();
+    }
+    entwurfLaden(entwurf);
+    datenAnpassen();
+    zeitraeume();
+    zeitraeumeSpeichern();
+    kurswahlAufbauen();
+    modusSetzen(modus);
+    bereichZeigen(lesen(BEREICH_KEY) || "arbeit");
+    if (!schlossAktiv && sperreDaten()) { document.documentElement.classList.add("gesperrt"); entsperren(false); }
+    else document.documentElement.classList.remove("gesperrt");
+    sperrKnopfZeigen(); ruheNeu();
+    kryptEinstAufbauen();
+    standSchreiben("offen").catch(() => {});
+    fotosLaden().then(() => { if (fotos.size) bereichZeigen(aktiverBereich); }).catch(() => {});
+  }
+  starten();
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && standTimer) { clearTimeout(standTimer); standTimer = 0; standSchreiben().catch(() => {}); } });
-  fotosLaden().then(() => { if (fotos.size) bereichZeigen(aktiverBereich); }).catch(() => {});
   // Auf iPad und iPhone: Safari darf Daten eines Tabs nach einiger Zeit ohne Nutzung löschen, die App auf dem Home-Bildschirm nicht
   const eigenstaendig = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
   if (istIOS && !eigenstaendig) {
