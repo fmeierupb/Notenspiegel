@@ -1145,7 +1145,9 @@ function kursBerechnen(k, Z, liste, eigeneVon, o, aendern) {
   return D;
 }
 // Die Bereiche einer Person kurz als Text, etwa „Arbeiten 4,67 · Mitarbeit 4−“
-const bereichsText = (z, D) => BEREICHE.filter((b) => D.anteile[b.id] > 0 && z.werte[b.id] != null)
+// Beim Mittel aus Zeiträumen gehen die Bereiche über die Teile ein, dort hat das Mittel selbst keine Anteile
+const zaehltMit = (D, b) => (D.mittel ? !!D.aktiv[b.id] : D.anteile[b.id] > 0);
+const bereichsText = (z, D) => BEREICHE.filter((b) => zaehltMit(D, b) && z.werte[b.id] != null)
   .map((b) => `${b.name} ${b.id === "mitarbeit" ? z.mitarbeit : zweiStellen(z.werte[b.id])}`).join(" · ");
 // Statistik eines Zeitraums, für Bildschirm und Word gleich
 function zeitraumStatistik(D) {
@@ -1164,7 +1166,7 @@ function zeitraumStatistik(D) {
   const zahlen = { arbeiten: mitNoten(D.arbeiten, "arb"), tests: mitNoten(D.tests, "tst"), mappe: mitNoten(D.mappe, "mpp"), mitarbeit: D.stunden.length };
   const bereiche = BEREICHE.filter((b) => D.aktiv[b.id]).map((b) => {
     const w = D.zeilen.map((z) => z.werte[b.id]).filter((v) => v != null);
-    return { id: b.id, name: b.name, anteil: D.anteile[b.id], eintraege: eintraege[b.id](zahlen[b.id]), schnitt: mittelwert(w) };
+    return { id: b.id, name: b.name, anteil: D.mittel ? null : D.anteile[b.id], eintraege: eintraege[b.id](zahlen[b.id]), schnitt: mittelwert(w) };
   });
   const nachName = (a, b) => a.z.s.name.localeCompare(b.z.s.name, "de", { sensitivity: "base" });
   const klassenNamen = [...new Set(D.zeilen.map((z) => z.s.klasse).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de", { numeric: true }));
@@ -1176,7 +1178,7 @@ function zeitraumStatistik(D) {
   const schwach = mit.filter((z) => ganz(z.endnote) >= 4)
     .sort((a, b) => notenWert(b.endnote) - notenWert(a.endnote) || a.s.name.localeCompare(b.s.name, "de", { sensitivity: "base" }));
   const abstand = D.zeilen.map((z) => {
-    const w = BEREICHE.filter((b) => D.anteile[b.id] > 0 && z.werte[b.id] != null).map((b) => ({ b, w: z.werte[b.id], text: b.id === "mitarbeit" ? z.mitarbeit : zweiStellen(z.werte[b.id]) }));
+    const w = BEREICHE.filter((b) => zaehltMit(D, b) && z.werte[b.id] != null).map((b) => ({ b, w: z.werte[b.id], text: b.id === "mitarbeit" ? z.mitarbeit : zweiStellen(z.werte[b.id]) }));
     if (w.length < 2) return null;
     const stark = w.reduce((a, x) => (x.w < a.w ? x : a)), schwaecher = w.reduce((a, x) => (x.w > a.w ? x : a));
     return schwaecher.w - stark.w >= 2 - 1e-9 ? { z, stark, schwach: schwaecher } : null;
@@ -1826,7 +1828,7 @@ function zeitraumDokument({ titel, unterzeile, datumText, angaben, grundwerte, k
       { ...W_KOPF, zellen: ["Bereich", "Anteil an der Endnote", "Einträge", "Schnitt"] },
       ...st.bereiche.map((b, i) => ({
         fuellung: i % 2 ? W_HELL : null, gr: 9.5,
-        zellen: [{ text: b.name, fett: true }, b.anteil ? `${Math.round(b.anteil * 100)} %` : "zählt nicht", b.eintraege, { text: b.schnitt != null ? zweiStellen(b.schnitt) : "", fett: true }],
+        zellen: [{ text: b.name, fett: true }, b.anteil == null ? "über die Zeiträume" : b.anteil ? `${Math.round(b.anteil * 100)} %` : "zählt nicht", b.eintraege, { text: b.schnitt != null ? zweiStellen(b.schnitt) : "", fett: true }],
       })),
     ], { hoehe: 270, rand: [35, 110], zusammen: true });
     if (st.klassen.length) {
@@ -3104,7 +3106,10 @@ if (typeof document !== "undefined") {
   modus = schluesselArt;
   // Je Kurs merken, wann sich zuletzt etwas geändert hat. Das zeigt die Rückfrage beim Laden einer Backup-Datei
   const kursBild = new Map();
-  const bildVon = (k) => JSON.stringify({ ...k, geaendert: undefined });
+  // Leere Platzhalter für eigene Noten entstehen schon beim Ansehen eines Zeitraums. Sie zählen nicht als Änderung
+  const leerEintrag = (e) => !e || typeof e !== "object" || Object.values(e).every((x) => x == null || (typeof x === "object" && !Object.keys(x).length));
+  const bildVon = (k) => JSON.stringify({ ...k, geaendert: undefined,
+    zeitraum: k.zeitraum && typeof k.zeitraum === "object" ? Object.fromEntries(Object.entries(k.zeitraum).filter(([, e]) => !leerEintrag(e))) : undefined });
   const kursBilderMerken = () => { kursBild.clear(); kurse.forEach((k) => kursBild.set(k.id, bildVon(k))); };
   kursBilderMerken();
   const kurseSpeichern = () => {
@@ -5932,7 +5937,7 @@ if (typeof document !== "undefined") {
       const summe = da.reduce((a, b) => a + D.anteile[b.id], 0);
       if (z.mittelTeile) {
         if (z.mittelTeile.length) tb.append(el("tr", { klasse: "rechenweg" }, el("td", { colspan: 7,
-          text: `Mittel aus ${undListe(z.mittelTeile.map((t) => `${t.titel} ${D.mittel.art === "werte" ? komma2(t.wert) : t.note}`))} = ${komma2(z.endWert)}, gerundet ${z.endVorschlag}${voll && z.endEigen ? `, eingetragen ${z.endEigen}` : ""}` })));
+          text: `Mittel aus ${undListe(z.mittelTeile.map((t) => `${t.titel}: ${D.mittel.art === "werte" ? komma2(t.wert) : t.note}`))} = ${komma2(z.endWert)}, gerundet ${z.endVorschlag}${voll && z.endEigen ? `, eingetragen ${z.endEigen}` : ""}` })));
       } else if (da.length && summe) {
         const pz = (x) => `${deG(Math.round(x * 1000) / 10)} %`, rest = 1 - z.berAnteil;
         const weg = da.map((b) => `${pz(D.anteile[b.id] / summe * rest)} ${b.name} ${b.id === "mitarbeit" ? `${z.mitarbeit} (${eindruck(z) || komma2(z.werte.mitarbeit)})` : komma2(z.werte[b.id])}`)
@@ -6061,7 +6066,7 @@ if (typeof document !== "undefined") {
           if (!bisNeu.value || bisNeu.value < hj[n].von) { bisNeu.classList.add("ungueltig"); return; }
           neu = { ...neuerZeitraum(Z), titel: titelNeu.value.trim() || titelVorschlag(), von: hj[n].von, bis: bisNeu.value };
         }
-        zr.liste.push(neu); zr.aktiv = neu.id; zeitraeumeSpeichern(); leistungAufbauen();
+        zr.liste.push(neu); zr.aktiv = neu.id; zeitraeume(); zeitraeumeSpeichern(); leistungAufbauen();
       });
       neuBox.append(el("div", { klasse: "reiter klein", role: "tablist", stil: "margin:0 0 10px" }, k1, k2, k3), teileBox,
         el("div", { klasse: "reihe" }, bisFeld,
@@ -6430,7 +6435,7 @@ if (typeof document !== "undefined") {
 
       abschnitt("Bereiche");
       inhalt.append(tab(["Bereich", "Anteil an der Endnote", "Einträge", "Schnitt"], st.bereiche.map((b) => el("tr", {},
-        el("td", { klasse: "stark", text: b.name }), el("td", { text: b.anteil ? `${Math.round(b.anteil * 100)} %` : "zählt nicht" }),
+        el("td", { klasse: "stark", text: b.name }), el("td", { text: b.anteil == null ? "über die Zeiträume" : b.anteil ? `${Math.round(b.anteil * 100)} %` : "zählt nicht" }),
         el("td", { text: b.eintraege }), el("td", { klasse: "stark", text: b.schnitt != null ? komma2(b.schnitt) : "" })))));
 
       if (st.klassen.length) {
@@ -6640,7 +6645,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "17.12.2026 06:06";
+  const STAND = "17.12.2026 07:26";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
