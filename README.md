@@ -16,7 +16,7 @@ pdf.js 3.11.174 der Mozilla Foundation, Apache-Lizenz 2.0, zum Lesen von PDF-Lis
 
 ## Mitarbeit und Fehlstunden
 
-Jedes Zeichen einer Stunde zählt als eine Note, die Mitarbeitsnote ist der Schnitt daraus. Wer fehlt, zählt in dieser Stunde nicht. Mit dem Schalter „unentschuldigt“ neben „fehlt“ zählt die Stunde als 6. Der Wert lässt sich in den Einstellungen ändern.
+Jedes Zeichen einer Stunde zählt als eine Note, die Mitarbeitsnote ist der Schnitt daraus. Wer fehlt, zählt in dieser Stunde nicht. Mit dem Knopf „!“ neben „fehlt“ ist die Stunde unentschuldigt und zählt als 6. In der Schülerkarte schaltet ein Tipp auf ein x zwischen entschuldigt und unentschuldigt um. Der Wert lässt sich in den Einstellungen ändern.
 
 ## Prüfung der Rechnung
 

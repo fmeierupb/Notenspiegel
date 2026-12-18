@@ -164,7 +164,7 @@
   .chip.ab { background: var(--k-plus); color: #fff; }
   .wahl3 button.fehlt.an { background: var(--muted); border-color: var(--muted); color: var(--card); }
   .mitarbeit-tab td.wahl { white-space: nowrap; }
-  .mitarbeit-tab button.unent { min-width: 0; padding: 6px 8px; margin-left: 6px; font-size: 13px; background: var(--card); color: var(--muted); border: 1px solid var(--border); }
+  .mitarbeit-tab button.unent { min-width: 30px; padding: 6px 0; margin-left: 6px; font-size: 17px; background: var(--card); color: var(--muted); border: 1px solid var(--border); }
   .mitarbeit-tab button.unent.an { background: var(--k-minus); border-color: var(--k-minus); color: #fff; }
   .mitarbeit-tab button.unent.zu { visibility: hidden; }
   .zaehlung .zl { display: block; }
@@ -185,8 +185,8 @@
   .leistung-tab input { width: 3.6em; text-align: center; padding: 5px 6px; }
   .leistung-tab .zaehl { color: var(--muted); font-size: 12px; margin-right: 8px; }
   .leistung-tab input::placeholder { color: var(--muted); opacity: 0.75; font-style: italic; }
-  @media (max-width: 800px) { .mitarbeit-tab .nr { display: none; } .mitarbeit-tab td, .mitarbeit-tab th { padding-left: 5px; padding-right: 5px; } .mitarbeit-tab button.unent { padding: 6px 5px; margin-left: 4px; } }
-  @media (max-width: 560px) { .mitarbeit-tab .zaehlung { display: none; } .wahl3 { gap: 4px; } .wahl3 button { min-width: 42px; } .mitarbeit-tab button.unent { display: block; margin: 4px 0 0; padding: 6px 8px; } .mitarbeit-tab button.unent.zu { display: none; } }
+  @media (max-width: 800px) { .mitarbeit-tab .nr { display: none; } .mitarbeit-tab td, .mitarbeit-tab th { padding-left: 5px; padding-right: 5px; } .mitarbeit-tab button.unent { margin-left: 4px; } }
+  @media (max-width: 560px) { .mitarbeit-tab .zaehlung { display: none; } .wahl3 { gap: 4px; } .wahl3 button { min-width: 42px; } .mitarbeit-tab button.unent { display: block; margin: 4px 0 0; } .mitarbeit-tab button.unent.zu { display: none; } }
   /* Reiter oben: auf schmalen Geräten seitlich verschiebbar */
   .bereiche { overflow-x: auto; scrollbar-width: none; }
   .bereiche::-webkit-scrollbar { display: none; }
@@ -5366,7 +5366,7 @@ if (typeof document !== "undefined") {
       const ohne = Math.max(0, k.schueler.length - z["+"] - z.o - z["−"] - weg);
       info.textContent = `${mitarbeitNr > 1 ? `${mitarbeitNr}. Stunde` : "Stunde"} am ${datumDE(mitarbeitDatum)}: ${z["+"]} mal +, ${z.o} mal o, ${z["−"]} mal −, ${weg} ${weg === 1 ? "fehlt" : "fehlen"}${z[UNENT] ? `, davon ${z[UNENT]} unentschuldigt` : ""}, ${ohne} ohne Zeichen. ` +
         (imZeitraum(mitarbeitDatum) ? "" : `Das Datum liegt außerhalb von „${Z.titel || "Ohne Titel"}“, dort zählt die Stunde nicht. `) +
-        `Tippen setzt das Zeichen, nochmal tippen nimmt es zurück. Wer fehlt, zählt in dieser Stunde nicht für die Mitarbeitsnote. Mit „unentschuldigt“ zählt die Stunde als ${deG(rechenOptionen().wert.unent)}. Alles wird sofort gespeichert.`;
+        `Tippen setzt das Zeichen, nochmal tippen nimmt es zurück. Wer fehlt, zählt in dieser Stunde nicht für die Mitarbeitsnote. Das „!“ neben „fehlt“ heißt unentschuldigt, dann zählt die Stunde als ${deG(rechenOptionen().wert.unent)}. Alles wird sofort gespeichert.`;
       loeschen.hidden = !st;
     };
     stundenZeigen();
@@ -5393,7 +5393,7 @@ if (typeof document !== "undefined") {
       const knoepfe = werteKnopf.map((m) => el("button", { type: "button", klasse: m === FEHLT ? "fehlt" : "", text: m === FEHLT ? "fehlt" : m,
         "aria-label": m === FEHLT ? `${anzeige(s.name)} fehlt` : `${m} für ${anzeige(s.name)}` }));
       // Schalter neben "fehlt": erscheint nur, wenn die Person fehlt. Aus heißt entschuldigt, an heißt unentschuldigt
-      const unentKnopf = el("button", { type: "button", klasse: "unent zu", text: "unentschuldigt", "aria-label": `${anzeige(s.name)} fehlt unentschuldigt` });
+      const unentKnopf = el("button", { type: "button", klasse: "unent zu", text: "!", title: "unentschuldigt", "aria-label": `${anzeige(s.name)} fehlt unentschuldigt` });
       const summe = el("td", { klasse: "zaehlung" }), note = el("td", { klasse: "zaehlung" });
       zellen.set(s.id, { summe, note });
       const zeile = el("tr");
@@ -5856,7 +5856,7 @@ if (typeof document !== "undefined") {
     });
     const ereignisseIn = ereignisse.filter((e) => drin(e.datum)).sort((a, b) => a.datum.localeCompare(b.datum));
     const stunden = (k.mitarbeit || []).filter((m) => m && m.datum && drin(m.datum) && m.werte && ["+", "o", "−", "f", "u"].includes(m.werte[s.id]))
-      .map((m) => ({ datum: m.datum, z: m.werte[s.id] })).sort((a, b) => a.datum.localeCompare(b.datum));
+      .map((m) => ({ datum: m.datum, z: m.werte[s.id], m })).sort((a, b) => a.datum.localeCompare(b.datum));
     const berichtigungen = (Array.isArray(k.berichtigung) ? k.berichtigung : []).filter((t) => t && t.datum && drin(t.datum))
       .map((t) => ({ datum: t.datum, ab: !!(t.ab && t.ab[s.id]) })).sort((a, b) => a.datum.localeCompare(b.datum));
     const kursTage = [...(k.arbeiten || []), ...(k.tests || []), ...(k.mappe || []), ...(k.mitarbeit || []), ...(Array.isArray(k.berichtigung) ? k.berichtigung : [])]
@@ -5953,7 +5953,8 @@ if (typeof document !== "undefined") {
       svgEl("polyline", { points: `${x - 3.3 * f},${y + 0.2 * f} ${x - 1 * f},${y + 2.6 * f} ${x + 3.5 * f},${y - 2.5 * f}`, style: "fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round" })];
   }
 
-  function karteDiagramm(v, noten) {
+  // umschalten(m): wird gerufen, wenn ein x der Mitarbeit angetippt wird, m ist die Stunde aus dem Kurs
+  function karteDiagramm(v, noten, umschalten) {
     const tag = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5;
     const alle = (v.kursTage.length ? v.kursTage : [...v.ereignisse, ...v.stunden].map((e) => e.datum)).map(tag);
     let t0 = Math.min(...alle), t1 = Math.max(...alle);
@@ -6062,10 +6063,10 @@ if (typeof document !== "undefined") {
     notenZeile("mappe", mappen);
     // Berichtigung: Haken für abgegeben, leerer Kreis für offen
     if (reihe("berichtigung")) berichtigungen.forEach((t) => g.append(...karteHaken(t.ab, x(t.datum), reihe("berichtigung").mitte)));
-    // Mitarbeit: + als Strich nach oben, − nach unten, o als Punkt, fehlt als x, unentschuldigt als gleich großes x in der Farbe von −
+    // Mitarbeit: + als Strich nach oben, − nach unten, o als Punkt, fehlt als x, unentschuldigt als kräftiges x in der Farbe von −
     if (!mitLeiste) return g;
     const mitte = reihe("mitarbeit").mitte;
-    const amTag = new Map();
+    const amTag = new Map(), kreuze = [];
     v.stunden.forEach((m) => {
       const schon = amTag.get(m.datum) || 0;
       amTag.set(m.datum, schon + 1);
@@ -6073,8 +6074,23 @@ if (typeof document !== "undefined") {
       if (m.z === "+") g.append(svgEl("line", { x1: mx, x2: mx, y1: mitte, y2: mitte - 13, style: "stroke:var(--k-plus);stroke-width:3;stroke-linecap:round" }));
       else if (m.z === "−") g.append(svgEl("line", { x1: mx, x2: mx, y1: mitte, y2: mitte + 13, style: "stroke:var(--k-minus);stroke-width:3;stroke-linecap:round" }));
       else if (m.z === "o") g.append(svgEl("circle", { cx: mx, cy: mitte, r: 2.6, style: "fill:var(--muted)" }));
-      else g.append(svgEl("path", { d: `M${mx - 3.4},${mitte - 3.4}L${mx + 3.4},${mitte + 3.4}M${mx - 3.4},${mitte + 3.4}L${mx + 3.4},${mitte - 3.4}`,
-        style: `fill:none;stroke:var(${m.z === "u" ? "--k-minus" : "--muted"});stroke-width:1.6;stroke-linecap:round` }));
+      else {
+        g.append(svgEl("path", { d: `M${mx - 3.4},${mitte - 3.4}L${mx + 3.4},${mitte + 3.4}M${mx - 3.4},${mitte + 3.4}L${mx + 3.4},${mitte - 3.4}`,
+          style: m.z === "u" ? "fill:none;stroke:var(--k-minus);stroke-width:2.6;stroke-linecap:round" : "fill:none;stroke:var(--muted);stroke-width:1.6;stroke-linecap:round" }));
+        kreuze.push({ mx, m: m.m });
+      }
+    });
+    // Jedes x ist antippbar und schaltet die Stunde zwischen entschuldigt und unentschuldigt um. Die Tippflächen sind größer als das x.
+    // Liegen zwei x dicht beieinander, gilt das x, das dem Finger am nächsten ist
+    if (umschalten) kreuze.forEach((kr) => {
+      const flaeche = svgEl("circle", { cx: kr.mx, cy: mitte, r: 11, style: "fill:transparent;cursor:pointer", role: "button", "aria-label": "Zwischen entschuldigt und unentschuldigt umschalten" });
+      flaeche.addEventListener("click", (e) => {
+        const pt = g.createSVGPoint();
+        pt.x = e.clientX; pt.y = e.clientY;
+        const ort = pt.matrixTransform(g.getScreenCTM().inverse());
+        umschalten(kreuze.reduce((a, b) => (Math.abs(b.mx - ort.x) < Math.abs(a.mx - ort.x) ? b : a)).m);
+      });
+      g.append(flaeche);
     });
     return g;
   }
@@ -6095,7 +6111,7 @@ if (typeof document !== "undefined") {
       svgEl("line", { x1: 3, x2: 3, y1: 8, y2: 2, style: "stroke:var(--k-plus);stroke-width:2.5;stroke-linecap:round" }),
       svgEl("circle", { cx: 8, cy: 8, r: 1.8, style: "fill:var(--muted)" }),
       svgEl("line", { x1: 13, x2: 13, y1: 8, y2: 14, style: "stroke:var(--k-minus);stroke-width:2.5;stroke-linecap:round" })),
-      "Mitarbeit je Stunde, + nach oben, o als Punkt, − nach unten, fehlt als x" + (v.stunden.some((m) => m.z === "u") ? ", unentschuldigt als rotes x" : "")));
+      "Mitarbeit je Stunde, + nach oben, o als Punkt, − nach unten, fehlt als x" + (v.stunden.some((m) => m.z === "f" || m.z === "u") ? ", unentschuldigt als rotes x. Ein x antippen schaltet zwischen entschuldigt und unentschuldigt um" : "")));
     if (v.f.gew.has("mappe") && v.ereignisse.some((e) => e.art === "mappe" && e.wert != null)) teile.push(eintrag(
       mini(svgEl("rect", { x: 1, y: 3, width: 14, height: 10, rx: 3, style: "fill:var(--muted)" })), "Abgabe: Note der Kontrolle"));
     if (v.f.ber && v.berichtigungen.length) teile.push(eintrag(mini(...karteHaken(true, 8, 8, 6.5)), "Berichtigung abgegeben"),
@@ -6183,7 +6199,14 @@ if (typeof document !== "undefined") {
       el("div", { klasse: "karte-unter", text: [s.klasse, k.name].filter(Boolean).join(" · ") }));
     const v = karteVerlauf(k, s, f);
     if (!v.ereignisse.length && !v.stunden.length) inhalt.append(el("p", { klasse: "leer", text: f.alleZr ? "Für diese Person gibt es noch keine Noten und keine Mitarbeit." : "In den gewählten Zeiträumen gibt es für diese Person keine Noten und keine Mitarbeit." }));
-    else inhalt.append(el("div", { klasse: "abschnitt-titel", text: "Verlauf" }), karteDiagramm(v, noten), karteLegende(v),
+    else inhalt.append(el("div", { klasse: "abschnitt-titel", text: "Verlauf" }), karteDiagramm(v, noten, (m) => {
+        if (!m || !m.werte || (m.werte[s.id] !== "f" && m.werte[s.id] !== "u")) return;
+        m.werte[s.id] = m.werte[s.id] === "u" ? "f" : "u";
+        kurseSpeichern();
+        // Höhe halten, damit die Seite beim Neuzeichnen nicht kürzer wird und springt
+        inhalt.style.minHeight = Math.max(parseFloat(inhalt.style.minHeight) || 0, inhalt.offsetHeight) + "px";
+        karteZeigen(inhalt, k, s, f);
+      }), karteLegende(v),
       el("div", { klasse: "abschnitt-titel", text: "Zeiträume" }), karteZeitraeume(v, noten),
       el("div", { klasse: "abschnitt-titel", text: "Alle Noten" }), karteListe(v, noten));
     // Mappen als eigener Punkt wie die Berichtigungen: jede Kontrolle der gewählten Zeiträume, auch ohne Note
@@ -6859,7 +6882,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "18.12.2026 17:13";
+  const STAND = "18.12.2026 17:17";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
