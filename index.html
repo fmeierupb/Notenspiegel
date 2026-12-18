@@ -164,7 +164,7 @@
   .chip.ab { background: var(--k-plus); color: #fff; }
   .wahl3 button.fehlt.an { background: var(--muted); border-color: var(--muted); color: var(--card); }
   .mitarbeit-tab td.wahl { white-space: nowrap; }
-  .mitarbeit-tab button.unent { min-width: 0; padding: 4px 7px; margin-left: 6px; font-size: 12px; font-weight: 500; line-height: 1.5; border-radius: 6px; vertical-align: middle; background: var(--card); color: var(--muted); border: 1px solid var(--border); }
+  .mitarbeit-tab button.unent { min-width: 0; padding: 6px 8px; margin-left: 6px; font-size: 13px; background: var(--card); color: var(--muted); border: 1px solid var(--border); }
   .mitarbeit-tab button.unent.an { background: var(--k-minus); border-color: var(--k-minus); color: #fff; }
   .mitarbeit-tab button.unent.zu { visibility: hidden; }
   .zaehlung .zl { display: block; }
@@ -185,8 +185,8 @@
   .leistung-tab input { width: 3.6em; text-align: center; padding: 5px 6px; }
   .leistung-tab .zaehl { color: var(--muted); font-size: 12px; margin-right: 8px; }
   .leistung-tab input::placeholder { color: var(--muted); opacity: 0.75; font-style: italic; }
-  @media (max-width: 800px) { .mitarbeit-tab .nr { display: none; } .mitarbeit-tab td, .mitarbeit-tab th { padding-left: 5px; padding-right: 5px; } .mitarbeit-tab button.unent { margin-left: 4px; } }
-  @media (max-width: 560px) { .mitarbeit-tab .zaehlung { display: none; } .wahl3 { gap: 4px; } .wahl3 button { min-width: 42px; } .mitarbeit-tab button.unent { display: block; margin: 4px 0 0; } .mitarbeit-tab button.unent.zu { display: none; } }
+  @media (max-width: 800px) { .mitarbeit-tab .nr { display: none; } .mitarbeit-tab td, .mitarbeit-tab th { padding-left: 5px; padding-right: 5px; } .mitarbeit-tab button.unent { padding: 6px 5px; margin-left: 4px; } }
+  @media (max-width: 560px) { .mitarbeit-tab .zaehlung { display: none; } .wahl3 { gap: 4px; } .wahl3 button { min-width: 42px; } .mitarbeit-tab button.unent { display: block; margin: 4px 0 0; padding: 6px 8px; } .mitarbeit-tab button.unent.zu { display: none; } }
   /* Reiter oben: auf schmalen Geräten seitlich verschiebbar */
   .bereiche { overflow-x: auto; scrollbar-width: none; }
   .bereiche::-webkit-scrollbar { display: none; }
@@ -6062,7 +6062,7 @@ if (typeof document !== "undefined") {
     notenZeile("mappe", mappen);
     // Berichtigung: Haken für abgegeben, leerer Kreis für offen
     if (reihe("berichtigung")) berichtigungen.forEach((t) => g.append(...karteHaken(t.ab, x(t.datum), reihe("berichtigung").mitte)));
-    // Mitarbeit: + als Strich nach oben, − nach unten, o als Punkt, fehlt als x, unentschuldigt als kräftiges x in der Farbe von −
+    // Mitarbeit: + als Strich nach oben, − nach unten, o als Punkt, fehlt als x, unentschuldigt als gleich großes x in der Farbe von −
     if (!mitLeiste) return g;
     const mitte = reihe("mitarbeit").mitte;
     const amTag = new Map();
@@ -6074,7 +6074,7 @@ if (typeof document !== "undefined") {
       else if (m.z === "−") g.append(svgEl("line", { x1: mx, x2: mx, y1: mitte, y2: mitte + 13, style: "stroke:var(--k-minus);stroke-width:3;stroke-linecap:round" }));
       else if (m.z === "o") g.append(svgEl("circle", { cx: mx, cy: mitte, r: 2.6, style: "fill:var(--muted)" }));
       else g.append(svgEl("path", { d: `M${mx - 3.4},${mitte - 3.4}L${mx + 3.4},${mitte + 3.4}M${mx - 3.4},${mitte + 3.4}L${mx + 3.4},${mitte - 3.4}`,
-        style: m.z === "u" ? "fill:none;stroke:var(--k-minus);stroke-width:2.6;stroke-linecap:round" : "fill:none;stroke:var(--muted);stroke-width:1.6;stroke-linecap:round" }));
+        style: `fill:none;stroke:var(${m.z === "u" ? "--k-minus" : "--muted"});stroke-width:1.6;stroke-linecap:round` }));
     });
     return g;
   }
@@ -6859,7 +6859,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "18.12.2026 17:07";
+  const STAND = "18.12.2026 17:13";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {
