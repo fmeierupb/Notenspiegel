@@ -163,6 +163,11 @@
   .haken.an { background: var(--k-plus); border-color: var(--k-plus); color: #fff; }
   .chip.ab { background: var(--k-plus); color: #fff; }
   .wahl3 button.fehlt.an { background: var(--muted); border-color: var(--muted); color: var(--card); }
+  .mitarbeit-tab td.wahl { white-space: nowrap; }
+  .mitarbeit-tab button.unent { min-width: 0; padding: 6px 8px; margin-left: 6px; font-size: 13px; background: var(--card); color: var(--muted); border: 1px solid var(--border); }
+  .mitarbeit-tab button.unent.an { background: var(--k-minus); border-color: var(--k-minus); color: #fff; }
+  .mitarbeit-tab button.unent.zu { visibility: hidden; }
+  .zaehlung .zl { display: block; }
   .mitarbeit-tab tr.abwesend td.name, .mitarbeit-tab tr.abwesend td.klasse { color: var(--muted); text-decoration: line-through; }
   .zaehlung { color: var(--muted); font-size: 13px; white-space: nowrap; }
   .stunden { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 12px; font-size: 13px; color: var(--muted); }
@@ -180,8 +185,8 @@
   .leistung-tab input { width: 3.6em; text-align: center; padding: 5px 6px; }
   .leistung-tab .zaehl { color: var(--muted); font-size: 12px; margin-right: 8px; }
   .leistung-tab input::placeholder { color: var(--muted); opacity: 0.75; font-style: italic; }
-  @media (max-width: 800px) { .mitarbeit-tab .nr { display: none; } .mitarbeit-tab td, .mitarbeit-tab th { padding-left: 5px; padding-right: 5px; } }
-  @media (max-width: 560px) { .mitarbeit-tab .zaehlung { display: none; } .wahl3 { gap: 4px; } .wahl3 button { min-width: 42px; } }
+  @media (max-width: 800px) { .mitarbeit-tab .nr { display: none; } .mitarbeit-tab td, .mitarbeit-tab th { padding-left: 5px; padding-right: 5px; } .mitarbeit-tab button.unent { padding: 6px 5px; margin-left: 4px; } }
+  @media (max-width: 560px) { .mitarbeit-tab .zaehlung { display: none; } .wahl3 { gap: 4px; } .wahl3 button { min-width: 42px; } .mitarbeit-tab button.unent { display: block; margin: 4px 0 0; padding: 6px 8px; } .mitarbeit-tab button.unent.zu { display: none; } }
   /* Reiter oben: auf schmalen Geräten seitlich verschiebbar */
   .bereiche { overflow-x: auto; scrollbar-width: none; }
   .bereiche::-webkit-scrollbar { display: none; }
@@ -657,11 +662,12 @@
       </div>
       <div class="abschnitt">
         <h3>Übersicht</h3>
-        <p class="hint">Vorschlag für die Mitarbeitsnote: Jedes Zeichen im Zeitraum zählt als die Note hier, davon der Schnitt.</p>
+        <p class="hint">Vorschlag für die Mitarbeitsnote: Jedes Zeichen im Zeitraum zählt als die Note hier, davon der Schnitt. Entschuldigt gefehlte Stunden zählen nicht, unentschuldigt gefehlte zählen als die Note hier.</p>
         <div class="reihe">
           <label class="feld">+ zählt als<input type="number" min="1" max="6" step="0.5" data-einst="leistung.plus" style="width:6em"></label>
           <label class="feld">o zählt als<input type="number" min="1" max="6" step="0.5" data-einst="leistung.o" style="width:6em"></label>
           <label class="feld">− zählt als<input type="number" min="1" max="6" step="0.5" data-einst="leistung.minus" style="width:6em"></label>
+          <label class="feld">unentschuldigt zählt als<input type="number" min="1" max="6" step="0.5" data-einst="leistung.unent" style="width:6em"></label>
         </div>
         <p class="hint" style="margin:10px 0 0">Wie die Endnote gerundet wird, stellst du in der Übersicht beim Schlüssel ein.</p>
       </div>
@@ -721,7 +727,7 @@ const STANDARD_EINST = {
   word: { diagramm: true, statistik: true },
   notenBereich: false,
   fotos: true,
-  leistung: { plus: 1, o: 3, minus: 5, endTendenz: false, tendenzBreite: 0.33 },
+  leistung: { plus: 1, o: 3, minus: 5, unent: 6, endTendenz: false, tendenzBreite: 0.33 },
   uebersichtSortierung: "",
 };
 
@@ -1030,10 +1036,11 @@ function fensterAnfang(tag, fenster, von) {
   const iso = t.toISOString().slice(0, 10);
   return von && iso < von ? von : iso;
 }
-// Mitarbeit aus den Zeichen: jedes Zeichen zählt als eine Note, davon der Schnitt
-function mitarbeitWert(z, wert) {
-  const n = z["+"] + z.o + z["−"];
-  return n ? (z["+"] * wert.plus + z.o * wert.o + z["−"] * wert.minus) / n : null;
+// Mitarbeit aus den Zeichen: jedes Zeichen zählt als eine Note, davon der Schnitt.
+// Entschuldigt gefehlte Stunden zählen nicht. Unentschuldigt gefehlte Stunden zählen wie ein Zeichen, ohne andere Einstellung als 6
+function mitarbeitWert(z, wert, unent = 0) {
+  const n = z["+"] + z.o + z["−"] + unent;
+  return n ? (z["+"] * wert.plus + z.o * wert.o + z["−"] * wert.minus + unent * (Number.isFinite(wert.unent) ? wert.unent : 6)) / n : null;
 }
 // Alles, was in einem Zeitraum für jede Person eines Kurses zusammenkommt, und die Endnote nach dem Schlüssel.
 // Ein Bereich ohne Noten im Zeitraum zählt nicht, sein Anteil verteilt sich auf die anderen. Fehlt einer Person ein Bereich, gilt das für sie allein.
@@ -1058,9 +1065,10 @@ function zeitraumBerechnen(k, Z, eigene, o) {
     const tst = tests.map(noteIn), tstFehlt = tests.map(fehltIn);
     const mpp = mappe.map((t) => gueltig((t.noten || {})[s.id]));
     const zaehl = { "+": 0, o: 0, "−": 0 };
-    let fehlt = 0;
-    stunden.forEach((m) => { const v = m.werte && m.werte[s.id]; if (v in zaehl) zaehl[v]++; else if (v === "f") fehlt++; });
-    const mitVorschlag = alsNote(mitarbeitWert(zaehl, o.wert), o.mitTendenz ? RUNDUNG_DRITTEL : RUNDUNG_GANZ);
+    // fehlt: entschuldigt gefehlt ("f"), unent: unentschuldigt gefehlt ("u")
+    let fehlt = 0, unent = 0;
+    stunden.forEach((m) => { const v = m.werte && m.werte[s.id]; if (v in zaehl) zaehl[v]++; else if (v === "f") fehlt++; else if (v === "u") unent++; });
+    const mitVorschlag = alsNote(mitarbeitWert(zaehl, o.wert, unent), o.mitTendenz ? RUNDUNG_DRITTEL : RUNDUNG_GANZ);
     // Ein Vermerk bei Mitarbeit nimmt sie für diese Person aus der Endnote heraus
     const mitVermerk = vermerkLesen(eig.mitarbeit[s.id]);
     const mitEigen = mitVermerk || gueltig(eig.mitarbeit[s.id]);
@@ -1069,7 +1077,7 @@ function zeitraumBerechnen(k, Z, eigene, o) {
     // Nur für die Linie der Schülerkarte: der Stand aus den Stunden, verschoben um den Abstand zur eigenen Mitarbeitsnote
     const vs = o.mitVersatz && o.mitVersatz.id === s.id ? o.mitVersatz : null;
     if (vs && !mitEigen && werte.mitarbeit != null) werte.mitarbeit = Math.min(6, Math.max(vs.min, werte.mitarbeit + vs.d));
-    return { s, nr: i + 1, arb, arbFehlt, tst, tstFehlt, mpp, zaehl, fehlt, mitVorschlag, mitEigen, mitVermerk, mitarbeit, werte };
+    return { s, nr: i + 1, arb, arbFehlt, tst, tstFehlt, mpp, zaehl, fehlt, unent, mitVorschlag, mitEigen, mitVermerk, mitarbeit, werte };
   });
   const aktiv = {};
   BEREICHE.forEach((b) => { aktiv[b.id] = zeilen.some((z) => z.werte[b.id] != null); });
@@ -1173,7 +1181,7 @@ function zeitraumStatistik(D) {
     const stark = w.reduce((a, x) => (x.w < a.w ? x : a)), schwaecher = w.reduce((a, x) => (x.w > a.w ? x : a));
     return schwaecher.w - stark.w >= 2 - 1e-9 ? { z, stark, schwach: schwaecher } : null;
   }).filter(Boolean).sort(nachName);
-  const selten = D.zeilen.map((z) => ({ z, n: z.zaehl["+"] + z.zaehl.o + z.zaehl["−"], da: D.stunden.length - (z.fehlt || 0) }))
+  const selten = D.zeilen.map((z) => ({ z, n: z.zaehl["+"] + z.zaehl.o + z.zaehl["−"], da: D.stunden.length - (z.fehlt || 0) - (z.unent || 0) }))
     .filter((x) => x.da >= 3 && x.n < x.da / 3).sort(nachName);
   const fehlend = D.zeilen.map((z) => {
     const f = [];
@@ -4631,7 +4639,7 @@ if (typeof document !== "undefined") {
       id: String(k.id || neueId()), name: String(k.name || ""), beispiel: !!k.beispiel,
       schueler: k.schueler.filter((s) => s && s.name).map((s) => ({ id: String(s.id || neueId()), name: String(s.name), klasse: String(s.klasse || "") })),
       mitarbeit: (Array.isArray(k.mitarbeit) ? k.mitarbeit : []).filter((m) => m && /^\d{4}-\d{2}-\d{2}$/.test(m.datum || "")).map((m) => ({
-        datum: m.datum, werte: Object.fromEntries(Object.entries(m.werte && typeof m.werte === "object" ? m.werte : {}).filter(([, v]) => MARKEN.includes(v) || v === FEHLT)),
+        datum: m.datum, werte: Object.fromEntries(Object.entries(m.werte && typeof m.werte === "object" ? m.werte : {}).filter(([, v]) => MARKEN.includes(v) || v === FEHLT || v === UNENT)),
         ...(Number.isInteger(m.nr) && m.nr > 1 ? { nr: m.nr } : {}),
       })),
       ...(Array.isArray(k.entfernt) ? { entfernt: k.entfernt.filter((x) => x && x.id && x.name).map((x) => ({ id: String(x.id), name: String(x.name), klasse: String(x.klasse || ""), am: String(x.am || "") })) } : {}),
@@ -5132,6 +5140,8 @@ if (typeof document !== "undefined") {
   // ----- Bereiche: Arbeiten, Tests, Mitarbeit, Mappe, Übersicht -----
   const MARKEN = ["+", "o", "−"];
   const FEHLT = "f";
+  // Unentschuldigt gefehlt. "f" bleibt entschuldigt und ist die Vorgabe beim Tippen auf "fehlt"
+  const UNENT = "u";
   const BEREICH_IDS = ["arbeit", "tests", "mitarbeit", "mappe", "berichtigung", "leistung", "karte"];
   const BEREICH_KEY = "notenauswertung-bereich";
   const isoDatum = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -5239,7 +5249,7 @@ if (typeof document !== "undefined") {
   function rechenOptionen() {
     const L = einst.leistung, w = (x, d) => (Number.isFinite(x) && x >= 1 && x <= 6 ? x : d);
     const t = kernVon("arbeit").tendenzen;
-    return { wert: { plus: w(L.plus, 1), o: w(L.o, 3), minus: w(L.minus, 5) }, mitTendenz: !!t.an, endSechs: !!t.sechs };
+    return { wert: { plus: w(L.plus, 1), o: w(L.o, 3), minus: w(L.minus, 5), unent: w(L.unent, 6) }, mitTendenz: !!t.an, endSechs: !!t.sechs };
   }
   const berechnen = (k, Z) => kursBerechnen(k, Z, zr.liste, (T) => eigeneVon(k, T), rechenOptionen());
   // Auswahl des Zeitraums, in jedem Bereich gleich
@@ -5350,12 +5360,13 @@ if (typeof document !== "undefined") {
           onclick: () => { mitarbeitDatum = m.datum; mitarbeitNr = stundenNr(m); mitarbeitAufbauen(); } })));
       if (mitarbeitDatum !== heuteISO() || mitarbeitNr !== 1) stundenZeile.append(el("button", { type: "button", klasse: "leise", text: "Zu heute", onclick: () => { mitarbeitDatum = heuteISO(); mitarbeitNr = 1; mitarbeitAufbauen(); } }));
       if (stunde()) stundenZeile.append(weitere);
-      const st = stunde(), z = { "+": 0, o: 0, "−": 0, [FEHLT]: 0 };
+      const st = stunde(), z = { "+": 0, o: 0, "−": 0, [FEHLT]: 0, [UNENT]: 0 };
       if (st) Object.values(st.werte).forEach((v) => { if (v in z) z[v]++; });
-      const ohne = Math.max(0, k.schueler.length - z["+"] - z.o - z["−"] - z[FEHLT]);
-      info.textContent = `${mitarbeitNr > 1 ? `${mitarbeitNr}. Stunde` : "Stunde"} am ${datumDE(mitarbeitDatum)}: ${z["+"]} mal +, ${z.o} mal o, ${z["−"]} mal −, ${z[FEHLT]} ${z[FEHLT] === 1 ? "fehlt" : "fehlen"}, ${ohne} ohne Zeichen. ` +
+      const weg = z[FEHLT] + z[UNENT];
+      const ohne = Math.max(0, k.schueler.length - z["+"] - z.o - z["−"] - weg);
+      info.textContent = `${mitarbeitNr > 1 ? `${mitarbeitNr}. Stunde` : "Stunde"} am ${datumDE(mitarbeitDatum)}: ${z["+"]} mal +, ${z.o} mal o, ${z["−"]} mal −, ${weg} ${weg === 1 ? "fehlt" : "fehlen"}${z[UNENT] ? `, davon ${z[UNENT]} unentschuldigt` : ""}, ${ohne} ohne Zeichen. ` +
         (imZeitraum(mitarbeitDatum) ? "" : `Das Datum liegt außerhalb von „${Z.titel || "Ohne Titel"}“, dort zählt die Stunde nicht. `) +
-        "Tippen setzt das Zeichen, nochmal tippen nimmt es zurück. Wer fehlt, zählt in dieser Stunde nicht für die Mitarbeitsnote. Alles wird sofort gespeichert.";
+        `Tippen setzt das Zeichen, nochmal tippen nimmt es zurück. Wer fehlt, zählt in dieser Stunde nicht für die Mitarbeitsnote. Mit „unentschuldigt“ zählt die Stunde als ${deG(rechenOptionen().wert.unent)}. Alles wird sofort gespeichert.`;
       loeschen.hidden = !st;
     };
     stundenZeigen();
@@ -5365,7 +5376,11 @@ if (typeof document !== "undefined") {
       berechnen(k, Z).zeilen.forEach((z) => {
         const c = zellen.get(z.s.id);
         if (!c) return;
-        c.summe.textContent = `${z.zaehl["+"]} / ${z.zaehl.o} / ${z.zaehl["−"]}` + (z.fehlt ? ` · ${z.fehlt} fehlt` : "");
+        // Zwei kurze Zeilen statt einer langen, sonst schiebt der Text die Spalte Note aus dem Bild
+        const weg = (z.fehlt || 0) + (z.unent || 0);
+        c.summe.innerHTML = "";
+        c.summe.append(el("span", { klasse: "zl", text: `${z.zaehl["+"]} / ${z.zaehl.o} / ${z.zaehl["−"]}` + (weg ? ` · ${weg} fehlt` : "") }));
+        if (z.unent) c.summe.append(el("span", { klasse: "zl", text: `davon ${z.unent} unentschuldigt` }));
         c.note.innerHTML = "";
         const n = noteLesen(z.mitarbeit);
         if (n.note != null) c.note.append(...[noteChip(n.note, n.tendenz, noten), z.mitEigen ? el("span", { klasse: "notenwort", text: "eigene" }) : null].filter(Boolean));
@@ -5377,25 +5392,38 @@ if (typeof document !== "undefined") {
       const werteKnopf = [...MARKEN, FEHLT];
       const knoepfe = werteKnopf.map((m) => el("button", { type: "button", klasse: m === FEHLT ? "fehlt" : "", text: m === FEHLT ? "fehlt" : m,
         "aria-label": m === FEHLT ? `${anzeige(s.name)} fehlt` : `${m} für ${anzeige(s.name)}` }));
+      // Schalter neben "fehlt": erscheint nur, wenn die Person fehlt. Aus heißt entschuldigt, an heißt unentschuldigt
+      const unentKnopf = el("button", { type: "button", klasse: "unent zu", text: "unentschuldigt", "aria-label": `${anzeige(s.name)} fehlt unentschuldigt` });
       const summe = el("td", { klasse: "zaehlung" }), note = el("td", { klasse: "zaehlung" });
       zellen.set(s.id, { summe, note });
       const zeile = el("tr");
       const zeigen = () => {
-        const st = stunde(), v = st && st.werte[s.id];
-        knoepfe.forEach((b, i) => b.classList.toggle("an", v === werteKnopf[i]));
-        zeile.classList.toggle("abwesend", v === FEHLT);
+        const st = stunde(), v = st && st.werte[s.id], weg = v === FEHLT || v === UNENT;
+        knoepfe.forEach((b, i) => b.classList.toggle("an", werteKnopf[i] === FEHLT ? weg : v === werteKnopf[i]));
+        unentKnopf.classList.toggle("zu", !weg);
+        unentKnopf.classList.toggle("an", v === UNENT);
+        unentKnopf.setAttribute("aria-pressed", v === UNENT ? "true" : "false");
+        zeile.classList.toggle("abwesend", weg);
       };
       knoepfe.forEach((b, i) => b.addEventListener("click", () => {
         let st = stunde();
         if (!st) { st = { datum: mitarbeitDatum, werte: {}, ...(mitarbeitNr > 1 ? { nr: mitarbeitNr } : {}) }; k.mitarbeit.push(st); }
-        if (st.werte[s.id] === werteKnopf[i]) delete st.werte[s.id]; else st.werte[s.id] = werteKnopf[i];
+        const jetzt = st.werte[s.id], ziel = werteKnopf[i];
+        if (jetzt === ziel || (ziel === FEHLT && jetzt === UNENT)) delete st.werte[s.id]; else st.werte[s.id] = ziel;
         if (!Object.keys(st.werte).length) k.mitarbeit = k.mitarbeit.filter((m) => m !== st);
         kurseSpeichern();
         zeigen(); stundenZeigen(); zeitraumZeigen();
       }));
+      unentKnopf.addEventListener("click", () => {
+        const st = stunde();
+        if (!st || (st.werte[s.id] !== FEHLT && st.werte[s.id] !== UNENT)) return;
+        st.werte[s.id] = st.werte[s.id] === UNENT ? FEHLT : UNENT;
+        kurseSpeichern();
+        zeigen(); stundenZeigen(); zeitraumZeigen();
+      });
       zeigen();
       zeile.append(el("td", { klasse: "nr", text: String(idx + 1) }), el("td", { klasse: "name", "data-sid": fotoId(s), text: anzeige(s.name) }),
-        el("td", { klasse: "klasse", text: s.klasse || "" }), el("td", {}, el("span", { klasse: "wahl3" }, knoepfe)), summe, note);
+        el("td", { klasse: "klasse", text: s.klasse || "" }), el("td", { klasse: "wahl" }, el("span", { klasse: "wahl3" }, knoepfe), unentKnopf), summe, note);
       tbody.append(zeile);
     });
     zeitraumZeigen();
@@ -5415,7 +5443,9 @@ if (typeof document !== "undefined") {
     const anzahl = noten.map(() => 0);
     mitNote.forEach((z) => { anzahl[noteLesen(z.mitarbeit).note]++; });
     const schnitt = mittelwert(mitNote.map((z) => z.werte.mitarbeit));
-    const mitFehlt = zeilen.some((z) => z.fehlt);
+    const mitUnent = zeilen.some((z) => z.unent), mitFehlt = mitUnent || zeilen.some((z) => z.fehlt);
+    const fehltKopf = mitUnent ? ["Fehlt entschuldigt", "Fehlt unentschuldigt"] : mitFehlt ? ["Fehlt"] : [];
+    const fehltZahlen = (z) => (mitUnent ? [z.fehlt ? String(z.fehlt) : "", z.unent ? String(z.unent) : ""] : mitFehlt ? [z.fehlt ? String(z.fehlt) : ""] : []);
     const anteil = (z, m) => { const n = z.zaehl["+"] + z.zaehl.o + z.zaehl["−"]; return n ? `${Math.round(z.zaehl[m] / n * 100)} % (${z.zaehl[m]})` : "–"; };
     const kacheln = [["Stunden im Zeitraum", String(D.stunden.length)], ["Mit Mitarbeitsnote", `${mitNote.length} von ${zeilen.length}`], ["Schnitt", schnitt != null ? komma2(schnitt) : "–"]];
     const klasseTeil = kl ? "Klasse_" + dateiTeil(kl) : "";
@@ -5458,13 +5488,13 @@ if (typeof document !== "undefined") {
     } else p.append(el("p", { klasse: "hint", text: "Noch keine Mitarbeitsnote im Zeitraum." }));
 
     abschnitt("Anteile je Person");
-    p.append(tab(["Name", "Klasse", "+", "o", "−", ...(mitFehlt ? ["Fehlt"] : []), "Note"], zeilen.map((z) => {
+    p.append(tab(["Name", "Klasse", "+", "o", "−", ...fehltKopf, "Note"], zeilen.map((z) => {
       const n = noteLesen(z.mitarbeit), note = el("td");
       if (n.note != null) note.append(...[noteChip(n.note, n.tendenz, noten), z.mitEigen ? el("span", { klasse: "notenwort", text: "eigene" }) : null].filter(Boolean));
       else if (z.mitVermerk) note.append(el("span", { klasse: "chip vermerk", text: z.mitVermerk }));
       return el("tr", {}, el("td", { "data-sid": fotoId(z.s), text: anzeige(z.s.name) }), el("td", { text: z.s.klasse || "" }),
         el("td", { text: anteil(z, "+") }), el("td", { text: anteil(z, "o") }), el("td", { text: anteil(z, "−") }),
-        mitFehlt ? el("td", { text: z.fehlt ? String(z.fehlt) : "" }) : null, note);
+        ...fehltZahlen(z).map((t) => el("td", { text: t })), note);
     })));
     p.append(el("p", { klasse: "hint", stil: "margin:10px 0 0;font-size:13px", text: "Anteil an allen Zeichen der Person im Zeitraum, in Klammern die Anzahl." }));
 
@@ -5483,7 +5513,7 @@ if (typeof document !== "undefined") {
           datumText: new Date().toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" }),
           grundwerte: kacheln,
           kopf: ["Name", "Klasse", "+", "o", "−", ...(mitFehlt ? ["Fehlt"] : []), "Note"],
-          zeilen: zeilen.map((z) => [anzeige(z.s.name), z.s.klasse || "", anteil(z, "+"), anteil(z, "o"), anteil(z, "−"), ...(mitFehlt ? [z.fehlt ? String(z.fehlt) : ""] : []), z.mitarbeit || ""]),
+          zeilen: zeilen.map((z) => [anzeige(z.s.name), z.s.klasse || "", anteil(z, "+"), anteil(z, "o"), anteil(z, "−"), ...fehltZahlen(z), z.mitarbeit || ""]),
           farben: einst.noten.map((n) => n.farbe), notenNamen: einst.noten.map((n) => n.name),
           verteilung: mitStat ? { anzahl, n: mitNote.length, schnitt } : null,
           bild: mitStat && einst.word.diagramm ? new Uint8Array(await (await diagrammPng(diagramm(), 2400)).arrayBuffer()) : null,
@@ -5825,7 +5855,7 @@ if (typeof document !== "undefined") {
       ereignisse.push({ art: "mappe", datum: t.datum, titel: t.titel || "Abgabe", note: n.text, wert: notenWert(n.text), punkte: "", max: null, vermerk: "", schnitt: schnitt(Object.values(t.noten || {})) });
     });
     const ereignisseIn = ereignisse.filter((e) => drin(e.datum)).sort((a, b) => a.datum.localeCompare(b.datum));
-    const stunden = (k.mitarbeit || []).filter((m) => m && m.datum && drin(m.datum) && m.werte && ["+", "o", "−", "f"].includes(m.werte[s.id]))
+    const stunden = (k.mitarbeit || []).filter((m) => m && m.datum && drin(m.datum) && m.werte && ["+", "o", "−", "f", "u"].includes(m.werte[s.id]))
       .map((m) => ({ datum: m.datum, z: m.werte[s.id] })).sort((a, b) => a.datum.localeCompare(b.datum));
     const berichtigungen = (Array.isArray(k.berichtigung) ? k.berichtigung : []).filter((t) => t && t.datum && drin(t.datum))
       .map((t) => ({ datum: t.datum, ab: !!(t.ab && t.ab[s.id]) })).sort((a, b) => a.datum.localeCompare(b.datum));
@@ -6032,7 +6062,7 @@ if (typeof document !== "undefined") {
     notenZeile("mappe", mappen);
     // Berichtigung: Haken für abgegeben, leerer Kreis für offen
     if (reihe("berichtigung")) berichtigungen.forEach((t) => g.append(...karteHaken(t.ab, x(t.datum), reihe("berichtigung").mitte)));
-    // Mitarbeit: + als Strich nach oben, − nach unten, o als Punkt, fehlt als x
+    // Mitarbeit: + als Strich nach oben, − nach unten, o als Punkt, fehlt als x, unentschuldigt als kräftiges x in der Farbe von −
     if (!mitLeiste) return g;
     const mitte = reihe("mitarbeit").mitte;
     const amTag = new Map();
@@ -6043,7 +6073,8 @@ if (typeof document !== "undefined") {
       if (m.z === "+") g.append(svgEl("line", { x1: mx, x2: mx, y1: mitte, y2: mitte - 13, style: "stroke:var(--k-plus);stroke-width:3;stroke-linecap:round" }));
       else if (m.z === "−") g.append(svgEl("line", { x1: mx, x2: mx, y1: mitte, y2: mitte + 13, style: "stroke:var(--k-minus);stroke-width:3;stroke-linecap:round" }));
       else if (m.z === "o") g.append(svgEl("circle", { cx: mx, cy: mitte, r: 2.6, style: "fill:var(--muted)" }));
-      else g.append(svgEl("path", { d: `M${mx - 3.4},${mitte - 3.4}L${mx + 3.4},${mitte + 3.4}M${mx - 3.4},${mitte + 3.4}L${mx + 3.4},${mitte - 3.4}`, style: "fill:none;stroke:var(--muted);stroke-width:1.6;stroke-linecap:round" }));
+      else g.append(svgEl("path", { d: `M${mx - 3.4},${mitte - 3.4}L${mx + 3.4},${mitte + 3.4}M${mx - 3.4},${mitte + 3.4}L${mx + 3.4},${mitte - 3.4}`,
+        style: m.z === "u" ? "fill:none;stroke:var(--k-minus);stroke-width:2.6;stroke-linecap:round" : "fill:none;stroke:var(--muted);stroke-width:1.6;stroke-linecap:round" }));
     });
     return g;
   }
@@ -6064,7 +6095,7 @@ if (typeof document !== "undefined") {
       svgEl("line", { x1: 3, x2: 3, y1: 8, y2: 2, style: "stroke:var(--k-plus);stroke-width:2.5;stroke-linecap:round" }),
       svgEl("circle", { cx: 8, cy: 8, r: 1.8, style: "fill:var(--muted)" }),
       svgEl("line", { x1: 13, x2: 13, y1: 8, y2: 14, style: "stroke:var(--k-minus);stroke-width:2.5;stroke-linecap:round" })),
-      "Mitarbeit je Stunde, + nach oben, o als Punkt, − nach unten, fehlt als x"));
+      "Mitarbeit je Stunde, + nach oben, o als Punkt, − nach unten, fehlt als x" + (v.stunden.some((m) => m.z === "u") ? ", unentschuldigt als rotes x" : "")));
     if (v.f.gew.has("mappe") && v.ereignisse.some((e) => e.art === "mappe" && e.wert != null)) teile.push(eintrag(
       mini(svgEl("rect", { x: 1, y: 3, width: 14, height: 10, rx: 3, style: "fill:var(--muted)" })), "Abgabe: Note der Kontrolle"));
     if (v.f.ber && v.berichtigungen.length) teile.push(eintrag(mini(...karteHaken(true, 8, 8, 6.5)), "Berichtigung abgegeben"),
@@ -6095,11 +6126,13 @@ if (typeof document !== "undefined") {
         aenderung = Math.abs(d) < 0.005 ? "gleich" : `${komma2(Math.abs(d))} ${d > 0 ? "besser" : "schlechter"}`;
       }
       if (!z.mittelTeile && z.endWert != null) vorher = z.endWert;
-      const mitZaehl = D.stunden.length ? `${z.zaehl["+"]} / ${z.zaehl.o} / ${z.zaehl["−"]}${z.fehlt ? `, ${z.fehlt} fehlt` : ""}` : "";
+      const gefehlt = (z.fehlt || 0) + (z.unent || 0);
+      const mitZaehl = D.stunden.length ? `${z.zaehl["+"]} / ${z.zaehl.o} / ${z.zaehl["−"]}${gefehlt ? `, ${gefehlt} fehlt` : ""}` : "";
       tb.append(el("tr", {},
         el("td", { text: P.Z.titel || "Ohne Titel" }),
         el("td", { text: gew("arbeiten") ? zahl(z.werte.arbeiten) : "" }), el("td", { text: gew("tests") ? zahl(z.werte.tests) : "" }), el("td", { text: gew("mappe") ? zahl(z.werte.mappe) : "" }),
-        gew("mitarbeit") ? el("td", {}, chip(z.mitarbeit), mitZaehl ? el("span", { klasse: "klein", text: mitZaehl }) : null) : el("td"),
+        gew("mitarbeit") ? el("td", {}, chip(z.mitarbeit), mitZaehl ? el("span", { klasse: "klein", text: mitZaehl }) : null,
+          D.stunden.length && z.unent ? el("span", { klasse: "klein", stil: "display:block;margin:2px 0 0", text: `davon ${z.unent} unentschuldigt` }) : null) : el("td"),
         el("td", {}, chip(voll ? z.endnote : z.endVorschlag), z.endWert != null ? el("span", { klasse: "klein", text: komma2(z.endWert) }) : null,
           voll && z.endEigen && z.endVorschlag && z.endEigen !== z.endVorschlag ? el("span", { klasse: "klein", text: `Vorschlag ${z.endVorschlag}` }) : null),
         el("td", { text: aenderung })));
@@ -6826,7 +6859,7 @@ if (typeof document !== "undefined") {
   });
 
   // ----- Neueste Fassung laden: Programm neu vom Server holen. Eingaben bleiben erhalten, sie liegen im Entwurf -----
-  const STAND = "17.12.2026 14:09";
+  const STAND = "18.12.2026 17:02";
   // Die Anzeige kommt aus derselben Angabe, damit beide nie auseinanderlaufen
   $("fassung-stand").textContent = "Fassung " + STAND;
   $("aktualisieren").addEventListener("click", async () => {

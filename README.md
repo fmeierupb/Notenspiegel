@@ -14,6 +14,10 @@ In den Einstellungen lässt sich die Verschlüsselung auf dem Gerät einschalten
 
 pdf.js 3.11.174 der Mozilla Foundation, Apache-Lizenz 2.0, zum Lesen von PDF-Listen.
 
+## Mitarbeit und Fehlstunden
+
+Jedes Zeichen einer Stunde zählt als eine Note, die Mitarbeitsnote ist der Schnitt daraus. Wer fehlt, zählt in dieser Stunde nicht. Mit dem Schalter „unentschuldigt“ neben „fehlt“ zählt die Stunde als 6. Der Wert lässt sich in den Einstellungen ändern.
+
 ## Prüfung der Rechnung
 
 `node pruefung/pruefen.js` rechnet feste, von Hand nachgerechnete Beispiele durch (Notenspiegel, Rundung, Endnote, Berichtigung, Rolling Average, Schlüssel je Kurs, Mittel aus Zeiträumen) und prüft, dass der Name des Offline-Speichers in `sw.js` zur Startseite passt. Die Datei gehört nicht zum Tool und wird nicht offline vorgehalten.

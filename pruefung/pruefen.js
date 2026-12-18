@@ -163,6 +163,24 @@ const zeile = (D, id) => D.zeilen.find((z) => z.s.id === id);
   gleich("Mittel bis zum Stichtag", zeile(D, "a").endWert, 2.235);
 }
 
+// ----- Mitarbeit mit Fehlstunden: entschuldigt zählt nicht, unentschuldigt zählt als 6 -----
+{
+  const Zf = { id: "zf", von: "2026-09-01", bis: "2026-09-30", schluessel: { arbeiten: 0, tests: 0, mitarbeit: 100, mappe: 0 }, berichtigung: 0 };
+  const tag = (i) => `2026-09-${String(i + 1).padStart(2, "0")}`;
+  // 15 Stunden. a: 5 mal o, 10 entschuldigt. b: 5 mal o, 10 unentschuldigt. c: 5 mal o, 6 entschuldigt, 4 unentschuldigt
+  const k = { id: "kf", name: "Fehlen", schueler: ["a", "b", "c"].map((id) => ({ id, name: id, klasse: "" })), arbeiten: [], tests: [], mappe: [], berichtigung: [],
+    mitarbeit: Array.from({ length: 15 }, (_, i) => ({ datum: tag(i), werte: { a: i < 5 ? "o" : "f", b: i < 5 ? "o" : "u", c: i < 5 ? "o" : i < 11 ? "f" : "u" } })) };
+  const D = R.zeitraumBerechnen(k, Zf, {}, o);
+  const z = (id) => D.zeilen.find((x) => x.s.id === id);
+  gleich("Entschuldigt gefehlt zählt nicht: 5 mal o", z("a").werte.mitarbeit, 3);
+  gleich("Unentschuldigt als 6: (5·3 + 10·6) / 15", z("b").werte.mitarbeit, 5);
+  gleich("Gemischt: (5·3 + 4·6) / 9, gerundet", z("c").mitVorschlag, "4");
+  gleich("Zählung der Fehlstunden", [z("a").fehlt, z("a").unent, z("b").fehlt, z("b").unent, z("c").fehlt, z("c").unent], [10, 0, 0, 10, 6, 4]);
+  // Eigener Wert für unentschuldigt aus den Einstellungen: (5·3 + 10·5) / 15 = 4,33, gerundet 4
+  const D5 = R.zeitraumBerechnen(k, Zf, {}, { ...o, wert: { ...o.wert, unent: 5 } });
+  gleich("Unentschuldigt mit eigenem Wert 5", D5.zeilen.find((x) => x.s.id === "b").mitVorschlag, "4");
+}
+
 // ----- Fassung: Der Name des Offline-Speichers muss zur Startseite passen, sonst richtet der Browser die Fassung nicht ein -----
 {
   const sw = fs.readFileSync(path.join(ordner, "sw.js"), "utf8");
